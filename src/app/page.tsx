@@ -1,0 +1,1079 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ChangeEvent } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ClipboardCopy,
+  ExternalLink,
+  Globe,
+  Languages,
+  Loader2,
+  MessageSquare,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  ThumbsUp,
+  X,
+} from "lucide-react";
+import type {
+  CitationItem,
+  CrossBayAnalysisResult,
+  DirectionType,
+  RoleType,
+} from "@/types/crossbay";
+import { seedScenarios, type SeedScenario } from "@/lib/seedData";
+
+const STATUS_LABEL: Record<
+  CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"],
+  string
+> = {
+  polite_resistance: "礼貌防御",
+  cautious_openness: "谨慎开放",
+  genuine_alignment: "真诚对齐",
+};
+
+const STATUS_STYLE: Record<
+  CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"],
+  string
+> = {
+  polite_resistance: "border-amber-200 bg-amber-50 text-amber-700",
+  cautious_openness: "border-indigo-200 bg-indigo-50 text-indigo-700",
+  genuine_alignment: "border-emerald-200 bg-emerald-50 text-emerald-700",
+};
+
+function gapColor(score: number): string {
+  if (score >= 66) return "bg-amber-500";
+  if (score >= 40) return "bg-indigo-500";
+  return "bg-emerald-500";
+}
+
+const PROGRESS_STEPS = [
+  "正在拆解知乎社区检索词与全网规范检索词...",
+  "正在实时检索知乎高赞踩坑回答（zhihu_search × global_search）...",
+  "正在合成校准话术与对方潜台词沙盘...",
+];
+
+function CitationBadge({
+  id,
+  onOpen,
+}: {
+  id: string;
+  onOpen: (id: string) => void;
+}) {
+  const isWeb = id.toUpperCase().startsWith("WEB");
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(id)}
+      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
+        isWeb
+          ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+          : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+      }`}
+    >
+      [{id}]
+    </button>
+  );
+}
+
+function SectionTitle({
+  icon,
+  title,
+  subtitle,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="mb-3 flex items-start gap-2">
+      <div className="mt-0.5 text-zinc-400">{icon}</div>
+      <div>
+        <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+          {title}
+        </h3>
+        {subtitle ? (
+          <p className="text-xs text-zinc-500">{subtitle}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [direction, setDirection] = useState<DirectionType>("cn_to_id");
+  const [role, setRole] = useState<RoleType>("manager");
+  const [text, setText] = useState("");
+  const [region, setRegion] = useState("");
+  const [presetId, setPresetId] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<CrossBayAnalysisResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
+  const [followupInput, setFollowupInput] = useState("");
+  const [followupLoading, setFollowupLoading] = useState(false);
+  const [followupError, setFollowupError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [ecoCopied, setEcoCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<"followup" | "ecosystem">("followup");
+  const [outOfScope, setOutOfScope] = useState<string | null>(null);
+  const [source, setSource] = useState<"preset" | "llm" | "mock" | null>(null);
+  const [hasLiveResult, setHasLiveResult] = useState(false);
+  const [progressStep, setProgressStep] = useState(0);
+  const [queryOpen, setQueryOpen] = useState(false);
+
+  // 分析进行中时，每 ~3.5s 推进一步的多步进度指示器。
+  useEffect(() => {
+    if (!loading) {
+      setProgressStep(0);
+      return;
+    }
+    setProgressStep(0);
+    const timer = setInterval(() => {
+      setProgressStep((s) => (s >= PROGRESS_STEPS.length - 1 ? s : s + 1));
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [loading]);
+
+  async function runAnalysis(
+    t = text,
+    d = direction,
+    r = role,
+    p = presetId,
+    rc = region,
+  ) {
+    setLoading(true);
+    setError(null);
+    setOutOfScope(null);
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: t, direction: d, role: r, presetId: p, regionContext: rc }),
+      });
+      if (!res.ok) throw new Error("诊断失败，请稍后重试");
+      const data = (await res.json()) as {
+        result?: CrossBayAnalysisResult;
+        outOfScope?: boolean;
+        guidance?: string;
+        source?: "preset" | "llm" | "mock";
+      };
+      if (data.outOfScope) {
+        setResult(null);
+        setOutOfScope(data.guidance ?? "请提供一段跨境/湾区职场沟通相关的内容。");
+        return;
+      }
+      if (!data.result) throw new Error("诊断失败，请稍后重试");
+      setResult(data.result);
+      setSource(data.source ?? null);
+      setHasLiveResult(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "诊断失败，请稍后重试");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function applyScenario(s: SeedScenario) {
+    setDirection(s.direction);
+    setRole(s.role);
+    setText(s.sampleText);
+    setRegion(s.region);
+    setPresetId(s.id);
+    void runAnalysis(s.sampleText, s.direction, s.role, s.id, s.region);
+  }
+
+  function handleTextChange(e: ChangeEvent<HTMLTextAreaElement>) {
+    setText(e.target.value);
+    setPresetId(undefined);
+  }
+
+  function openCitation(id: string) {
+    setActiveCitationId(id);
+    setDrawerOpen(true);
+  }
+
+  function openLibrary() {
+    setActiveCitationId(null);
+    setDrawerOpen(true);
+  }
+
+  async function copyMessage() {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result.calibratedOutput.finalMessage);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard unavailable; ignore
+    }
+  }
+
+  async function copyEcosystem() {
+    if (!result) return;
+    const d = result.zhihuEcosystemDraft;
+    const content = `${d.suggestedTitle}\n\n${d.bodyDraft}\n\n${d.targetTopicTags
+      .map((t) => `#${t}`)
+      .join(" ")}`;
+    try {
+      await navigator.clipboard.writeText(content);
+      setEcoCopied(true);
+      setTimeout(() => setEcoCopied(false), 1500);
+    } catch {
+      // clipboard unavailable; ignore
+    }
+    window.open("https://www.zhihu.com/creator", "_blank", "noopener,noreferrer");
+  }
+
+  async function runFollowup() {
+    if (!result || !followupInput.trim()) return;
+    setFollowupLoading(true);
+    setFollowupError(null);
+    try {
+      const res = await fetch("/api/followup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentResult: result,
+          followupMessage: followupInput,
+          originalDraft: text,
+          direction,
+          role,
+          counterpartPersona: `${result.recipientSimulation.personaName} · ${result.recipientSimulation.personaRole}`,
+          regionContext: region,
+        }),
+      });
+      if (!res.ok) throw new Error("追问失败，请稍后重试");
+      const data = (await res.json()) as {
+        recipientSimulation: CrossBayAnalysisResult["recipientSimulation"];
+      };
+      if (data.recipientSimulation) {
+        setResult((prev) =>
+          prev ? { ...prev, recipientSimulation: data.recipientSimulation } : prev,
+        );
+        setFollowupInput("");
+      }
+    } catch (err) {
+      setFollowupError(err instanceof Error ? err.message : "追问失败，请稍后重试");
+    } finally {
+      setFollowupLoading(false);
+    }
+  }
+
+  const citations = result?.citations ?? [];
+  const zhihuCount = citations.filter((c) => c.sourceType === "zhihu").length;
+  const webCount = citations.filter((c) => c.sourceType === "web").length;
+  const activeCitation = activeCitationId
+    ? citations.find((c) => c.id === activeCitationId) ?? null
+    : null;
+
+  return (
+    <div className="min-h-screen bg-zinc-50 text-zinc-900">
+      {/* Header */}
+      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/85 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div className="leading-tight">
+              <div className="text-sm font-semibold tracking-tight text-zinc-900">
+                CrossBay Copilot · 跨文化棱镜
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                AI 跨境职场与文化对齐 Copilot
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-medium text-zinc-600 md:inline-flex">
+              <Languages className="h-3.5 w-3.5 text-indigo-500" />
+              知乎开放平台 API × 直答大模型驱动
+            </span>
+            <button
+              type="button"
+              onClick={openLibrary}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              溯源引用库
+              {citations.length > 0 ? (
+                <span className="rounded-full bg-zinc-100 px-1.5 text-[10px] font-semibold text-zinc-500">
+                  {citations.length}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        {/* Input & Scenario Control Bar */}
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
+            一句话把跨境消息说得体
+          </h2>
+          <p className="mb-4 mt-1 text-sm text-zinc-500">
+            粘贴你的草稿，实时检索知乎社区与全网规范，输出可直接发送的校准话术与对方潜台词。
+          </p>
+          <div className="mb-4">
+            <div className="mb-1.5 text-xs font-medium text-zinc-500">
+              对方地区 / 文化背景{" "}
+              <span className="text-zinc-400">（可选，留空自动从消息推断）</span>
+            </div>
+            <input
+              value={region}
+              onChange={(e) => setRegion(e.target.value)}
+              placeholder="例如：新加坡、日本、德国…"
+              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+            />
+          </div>
+
+          <textarea
+            value={text}
+            onChange={handleTextChange}
+            placeholder="粘贴你要发出的跨境消息，或描述一个跨境协作/沟通难题…"
+            rows={4}
+            className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+          />
+
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-medium text-zinc-500">试试示例场景</div>
+            <div className="flex flex-wrap gap-1.5">
+              {seedScenarios.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => applyScenario(s)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    presetId === s.id
+                      ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:border-indigo-200 hover:bg-indigo-50/50"
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3 text-indigo-400" />
+                  {s.chipLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <p className="hidden text-xs text-zinc-400 sm:block">
+              实时调用知乎全网与社区检索 · 无持久化留存
+            </p>
+            <button
+              type="button"
+              onClick={() => runAnalysis()}
+              disabled={loading || !text.trim()}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Search className="h-4 w-4" />
+              )}
+              开始跨文化诊断与预演
+            </button>
+          </div>
+        </section>
+
+        {error ? (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <AlertTriangle className="h-4 w-4" />
+            {error}
+          </div>
+        ) : null}
+
+        {outOfScope ? (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{outOfScope}</span>
+          </div>
+        ) : null}
+
+        {/* Loading: multi-step live pipeline */}
+        {loading ? (
+          <div className="mt-6 rounded-2xl border border-zinc-200 bg-white px-6 py-12">
+            <div className="mx-auto max-w-md space-y-3">
+              {PROGRESS_STEPS.map((label, i) => {
+                const state =
+                  i < progressStep ? "done" : i === progressStep ? "active" : "pending";
+                return (
+                  <div key={i} className="flex items-center gap-3">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        state === "done"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : state === "active"
+                            ? "bg-indigo-600 text-white"
+                            : "bg-zinc-100 text-zinc-400"
+                      }`}
+                    >
+                      {state === "done" ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : state === "active" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        i + 1
+                      )}
+                    </span>
+                    <span
+                      className={`text-sm ${
+                        state === "done"
+                          ? "text-emerald-700"
+                          : state === "active"
+                            ? "font-medium text-zinc-800"
+                            : "text-zinc-400"
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Diagnostic Dashboard */}
+        {result && !loading ? (
+          <div className="mt-6 space-y-6">
+            {/* Data source badge */}
+            {hasLiveResult ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs text-emerald-800">
+                <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                实时命中 {zhihuCount} 条知乎社区讨论 + {webCount} 条全网规范
+                <span className="text-emerald-600">· 数据来自知乎开放平台实时检索</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                内置典型场景示例 · 点击「开始跨文化诊断与预演」或修改文本以触发知乎实时检索
+              </div>
+            )}
+
+            {/* Answer-First: Calibrated Ready-to-Send Message */}
+            <section className="rounded-2xl border-2 border-indigo-200 bg-white p-5 shadow-sm">
+              <SectionTitle
+                icon={<ClipboardCopy className="h-4 w-4" />}
+                title="校准后可直接发送的话术"
+                subtitle={`目标语言：${result.calibratedOutput.targetLanguageLabel}`}
+              />
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-zinc-500">
+                    一键复制，直接发给对方
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copyMessage}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {copied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <ClipboardCopy className="h-3.5 w-3.5" />
+                    )}
+                    {copied ? "已复制" : "复制话术"}
+                  </button>
+                </div>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-800">
+                  {result.calibratedOutput.finalMessage}
+                </p>
+              </div>
+
+              <div className="mt-4 space-y-2.5">
+                {result.calibratedOutput.diffHighlights.map((d, i) => (
+                  <div
+                    key={i}
+                    className="rounded-xl border border-zinc-200 bg-white p-4"
+                  >
+                    <div className="flex items-start gap-2 text-sm">
+                      <span className="shrink-0 text-zinc-400">
+                        {d.isExample ? "常见直译说法（示意）" : "原句"}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 ${
+                          d.isExample
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-red-50 text-red-700 line-through decoration-red-300"
+                        }`}
+                      >
+                        {d.originalPhrase}
+                      </span>
+                    </div>
+                    <div className="my-2 flex items-center gap-2 text-zinc-300">
+                      <ArrowRight className="h-4 w-4" />
+                    </div>
+                    <div className="flex items-start gap-2 text-sm">
+                      <span className="shrink-0 text-zinc-400">校准</span>
+                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                        {d.calibratedPhrase}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-indigo-50/60 px-3 py-2 text-xs text-indigo-700">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{d.culturalReason}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4">
+                <div className="mb-2 text-xs font-medium text-zinc-500">行动清单</div>
+                <ul className="space-y-1.5">
+                  {result.calibratedOutput.actionChecklist.map((item, i) => (
+                    <li key={i} className="flex items-start gap-2 text-sm text-zinc-700">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                        <Check className="h-3 w-3" />
+                      </span>
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+
+            {/* Zhida prose insight */}
+            {result.zhidaInsight ? (
+              <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-5">
+                <SectionTitle
+                  icon={<Sparkles className="h-4 w-4" />}
+                  title="知乎直答一手研判"
+                  subtitle="由直答大模型基于实时检索给出的真实研判原文"
+                />
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                  {result.zhidaInsight}
+                </p>
+              </section>
+            ) : null}
+
+            {/* Subtext (Receiver Simulation) */}
+            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+              <SectionTitle
+                icon={<MessageSquare className="h-4 w-4" />}
+                title="对方真实反应与潜台词预演"
+                subtitle="Receiver Simulation — 表面回复 vs 真实潜台词"
+              />
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-zinc-900">
+                    {result.recipientSimulation.personaName}
+                  </span>
+                  <span className="text-xs text-zinc-500">
+                    {result.recipientSimulation.personaRole}
+                  </span>
+                </div>
+                <span
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                    STATUS_STYLE[result.recipientSimulation.alignmentStatus]
+                  }`}
+                >
+                  {STATUS_LABEL[result.recipientSimulation.alignmentStatus]}
+                </span>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                  <div className="mb-2 text-[11px] font-medium text-zinc-500">
+                    表面回复 (Surface Reply)
+                  </div>
+                  <p className="text-sm leading-relaxed text-zinc-800">
+                    {result.recipientSimulation.surfaceReply}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    真实潜台词解码 (Hidden Subtext)
+                  </div>
+                  <p className="text-sm leading-relaxed text-zinc-700">
+                    {result.recipientSimulation.hiddenSubtext}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 text-sm text-indigo-800">
+                <span className="font-medium">下一步建议：</span>
+                {result.recipientSimulation.nextStepTip}
+              </div>
+            </section>
+
+            {/* Bottom tabbed card: follow-up simulator + ecosystem draft */}
+            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+              <div className="mb-4 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("followup")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeTab === "followup"
+                      ? "border-indigo-600 bg-indigo-600 text-white"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:border-indigo-200 hover:bg-indigo-50/50"
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  模拟对方追问 (Live AI Subtext Simulator)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("ecosystem")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeTab === "ecosystem"
+                      ? "border-indigo-600 bg-indigo-600 text-white"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:border-indigo-200 hover:bg-indigo-50/50"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  沉淀到知乎社区
+                </button>
+              </div>
+
+              {activeTab === "followup" ? (
+                <div>
+                  <p className="mb-2 text-xs text-zinc-500">
+                    发送一句追问，看看能否把对方状态从「礼貌防御」推向「真诚对齐」
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      value={followupInput}
+                      onChange={(e) => setFollowupInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void runFollowup();
+                      }}
+                      placeholder="例如：这周最卡你们的是什么？我这边可以协调资源支持…"
+                      className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => runFollowup()}
+                      disabled={followupLoading || !followupInput.trim()}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {followupLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Send className="h-4 w-4" />
+                      )}
+                      发送追问测试
+                    </button>
+                  </div>
+                  {followupError ? (
+                    <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {followupError}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="mb-2 flex items-center gap-2">
+                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        {result.zhihuEcosystemDraft.postType === "question"
+                          ? "知乎提问"
+                          : "踩坑复盘 Pin"}
+                      </span>
+                      <span className="text-sm font-semibold text-zinc-900">
+                        {result.zhihuEcosystemDraft.suggestedTitle}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                      {result.zhihuEcosystemDraft.bodyDraft}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {result.zhihuEcosystemDraft.targetTopicTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] text-zinc-500"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={copyEcosystem}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+                  >
+                    {ecoCopied ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <ClipboardCopy className="h-4 w-4" />
+                    )}
+                    {ecoCopied ? "已复制，正在前往知乎…" : "复制内容并前往知乎发布"}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Reality Gap Meter（mock / 直答未返回分数时，隐藏 0/100 改用通用对齐模式） */}
+            {source === "mock" || result.realityGapScore === 0 ? (
+              <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-violet-500" />
+                  <span className="text-sm font-semibold tracking-tight text-violet-800">
+                    知乎直答一手研判（通用对齐模式）
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-violet-600">
+                  本次未取得量化落差分数，已切换到通用对齐研判，不显示 0 / 100 的误导性评分。
+                </p>
+              </section>
+            ) : (
+              <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2">
+                    <div className="mt-0.5 text-zinc-400">
+                      <AlertTriangle className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+                        现实落差计 (Reality Gap Meter)
+                      </h3>
+                      <p className="text-xs text-zinc-500">
+                        官方规范 vs 一线踩坑现实之间的差距，越高越需要校准
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQueryOpen((v) => !v)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50/50"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    检索词拆解
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${
+                        queryOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+                <div className="flex items-center gap-4">
+                  <div className="text-3xl font-semibold tabular-nums text-zinc-900">
+                    {result.realityGapScore}
+                    <span className="ml-1 text-sm font-normal text-zinc-400">/ 100</span>
+                  </div>
+                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                    <div
+                      className={`h-full rounded-full transition-all ${gapColor(
+                        result.realityGapScore,
+                      )}`}
+                      style={{ width: `${result.realityGapScore}%` }}
+                    />
+                  </div>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-zinc-600">
+                  {result.gapSummary}
+                </p>
+                <p className="mt-1.5 text-[11px] text-zinc-400">
+                  分值随识别到的高风险摩擦点数量增加。
+                </p>
+
+                {queryOpen ? (
+                  <div className="mt-4 space-y-2 border-t border-zinc-100 pt-4">
+                    {result.regionLabel ? (
+                      <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                        <Globe className="h-3.5 w-3.5 text-zinc-400" />
+                        对方地区：{result.regionLabel}
+                      </div>
+                    ) : null}
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <div className="flex-1 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3">
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          知乎检索词
+                        </div>
+                        <div className="text-sm text-zinc-800">
+                          {result.searchQueriesUsed.zhihuQuery}
+                        </div>
+                      </div>
+                      <div className="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-3">
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-indigo-700">
+                          <Globe className="h-3.5 w-3.5" />
+                          全网检索词
+                        </div>
+                        <div className="text-sm text-zinc-800">
+                          {result.searchQueriesUsed.webQuery}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            )}
+
+            {/* Dual-Lens Split Cards */}
+            <section className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5">
+                <SectionTitle
+                  icon={<Globe className="h-4 w-4" />}
+                  title="官方规则与本地规范"
+                  subtitle="全网搜索 · Global/Local"
+                />
+                <p className="mb-3 text-sm leading-relaxed text-zinc-700">
+                  {result.officialGlobalView.summary}
+                </p>
+                <ul className="mb-4 space-y-1.5">
+                  {result.officialGlobalView.keyPoints.map((p, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                      <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
+                      {p}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.officialGlobalView.citationIds.map((id) => (
+                    <CitationBadge key={id} id={id} onOpen={openCitation} />
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5">
+                <SectionTitle
+                  icon={<MessageSquare className="h-4 w-4" />}
+                  title="知乎社区一手踩坑现实"
+                  subtitle="知乎搜索 · Lived Reality"
+                />
+                <p className="mb-3 text-sm leading-relaxed text-zinc-700">
+                  {result.zhihuLivedReality.summary}
+                </p>
+                <ul className="mb-4 space-y-1.5">
+                  {result.zhihuLivedReality.keyPoints.map((p, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                      <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                      {p}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.zhihuLivedReality.citationIds.map((id) => (
+                    <CitationBadge key={id} id={id} onOpen={openCitation} />
+                  ))}
+                </div>
+
+                {citations.filter((c) => c.sourceType === "zhihu").slice(0, 2).length > 0 ? (
+                  <div className="mt-4 space-y-2">
+                    <div className="text-[11px] font-medium text-emerald-700">
+                      知乎一手证据 · 直接阅读
+                    </div>
+                    {citations
+                      .filter((c) => c.sourceType === "zhihu")
+                      .slice(0, 2)
+                      .map((c) => (
+                        <a
+                          key={c.id}
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block rounded-lg border border-emerald-200 bg-white p-3 transition-colors hover:border-emerald-300"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-[13px] font-semibold leading-snug text-zinc-800">
+                              {c.title}
+                            </span>
+                            <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-emerald-600">
+                            <span>{c.authorName || c.authorOrDomain}</span>
+                            {typeof c.voteUpCount === "number" ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                <ThumbsUp className="h-3 w-3" />
+                                {c.voteUpCount}
+                              </span>
+                            ) : null}
+                            {typeof c.commentCount === "number" ? (
+                              <span className="text-emerald-500">
+                                {c.commentCount} 评论
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-zinc-600">
+                            {c.snippet}
+                          </p>
+                        </a>
+                      ))}
+                  </div>
+                ) : null}
+              </div>
+            </section>
+
+            {/* Hidden Friction Alerts */}
+            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+              <SectionTitle
+                icon={<ShieldCheck className="h-4 w-4" />}
+                title="隐藏摩擦点预警 (Hidden Frictions)"
+                subtitle="容易被官方指南忽略、但实操里最容易翻车的隐性雷区"
+              />
+              <div className="grid gap-3 md:grid-cols-3">
+                {result.hiddenFrictions.map((f, i) => (
+                  <div
+                    key={i}
+                    className={`rounded-xl border p-4 ${
+                      f.severity === "high"
+                        ? "border-amber-200 bg-amber-50/50"
+                        : "border-zinc-200 bg-zinc-50"
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-zinc-900">
+                        {f.title}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          f.severity === "high"
+                            ? "border-amber-200 bg-amber-100 text-amber-700"
+                            : "border-zinc-200 bg-white text-zinc-500"
+                        }`}
+                      >
+                        {f.severity === "high" ? "高风险" : "中风险"}
+                      </span>
+                    </div>
+                    <p className="mb-3 text-xs leading-relaxed text-zinc-600">
+                      {f.explanation}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {f.citationIds.map((id) => (
+                        <CitationBadge key={id} id={id} onOpen={openCitation} />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {/* Empty state */}
+        {!result && !loading && !outOfScope ? (
+          <div className="mt-6 rounded-2xl border border-dashed border-zinc-300 bg-white/50 px-6 py-14 text-center">
+            <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <p className="text-sm font-medium text-zinc-700">
+              粘贴一条跨境消息，看看它该怎么说得体
+            </p>
+            <div className="mx-auto mt-5 flex max-w-2xl flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-center">
+              {[
+                "粘贴消息 / 选示例",
+                "实时检索知乎社区 + 全网规范",
+                "生成校准话术 + 对方潜台词",
+              ].map((step, i) => (
+                <div key={step} className="flex items-center gap-2 sm:gap-0">
+                  <div className="flex flex-1 items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">
+                      {i + 1}
+                    </span>
+                    {step}
+                  </div>
+                  {i < 2 ? (
+                    <span className="hidden px-1 text-zinc-300 sm:inline">→</span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </main>
+
+      {/* Citations Drawer */}
+      {drawerOpen ? (
+        <div className="fixed inset-0 z-50">
+          <div
+            className="absolute inset-0 bg-zinc-900/30"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="absolute inset-y-0 right-0 flex w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-indigo-500" />
+                <span className="text-sm font-semibold text-zinc-900">
+                  溯源引用库
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {activeCitation ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveCitationId(null)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                  >
+                    ← 返回全部引用
+                  </button>
+                  <CitationDetail citation={activeCitation} />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {citations.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-zinc-400">
+                      暂无引用，请先运行一次诊断。
+                    </p>
+                  ) : (
+                    citations.map((c) => (
+                      <CitationDetail key={c.id} citation={c} />
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CitationDetail({ citation }: { citation: CitationItem }) {
+  const isWeb = citation.sourceType === "web";
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span
+          className={`rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${
+            isWeb
+              ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          [{citation.id}] · {isWeb ? "全网" : "知乎"}
+        </span>
+        <a
+          href={citation.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-indigo-600"
+        >
+          查看原文
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
+      <h4 className="text-sm font-semibold leading-snug text-zinc-900">
+        {citation.title}
+      </h4>
+      <div className="mt-1 text-[11px] text-zinc-500">{citation.authorOrDomain}</div>
+      <p className="mt-2 text-xs leading-relaxed text-zinc-600">
+        {citation.snippet}
+      </p>
+    </div>
+  );
+}

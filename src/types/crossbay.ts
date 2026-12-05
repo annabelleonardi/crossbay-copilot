@@ -1,0 +1,76 @@
+export type DirectionType = "cn_to_id" | "sz_to_hk" | "gba_ops";
+
+export type RoleType = "manager" | "intern_talent" | "product_ops";
+
+export interface CitationItem {
+  id: string;
+  sourceType: "zhihu" | "web";
+  title: string;
+  authorOrDomain: string;
+  snippet: string;
+  url: string;
+  authorName?: string;
+  voteUpCount?: number;
+  commentCount?: number;
+  authorityLevel?: string;
+}
+
+export interface FrictionPoint {
+  title: string;
+  explanation: string;
+  severity: "high" | "medium";
+  citationIds: string[];
+}
+
+export interface DiffHighlight {
+  originalPhrase: string;
+  calibratedPhrase: string;
+  culturalReason: string;
+  // true 表示 originalPhrase 不是用户原文的逐字子串，仅作常见直译示意。
+  isExample?: boolean;
+}
+
+export interface ZhihuEcosystemDraft {
+  postType: "question" | "experience_pin";
+  suggestedTitle: string;
+  bodyDraft: string;
+  targetTopicTags: string[];
+}
+
+export interface CrossBayAnalysisResult {
+  searchQueriesUsed: {
+    zhihuQuery: string;
+    webQuery: string;
+  };
+  realityGapScore: number;
+  gapSummary: string;
+  officialGlobalView: {
+    summary: string;
+    keyPoints: string[];
+    citationIds: string[];
+  };
+  zhihuLivedReality: {
+    summary: string;
+    keyPoints: string[];
+    citationIds: string[];
+  };
+  hiddenFrictions: FrictionPoint[];
+  calibratedOutput: {
+    targetLanguageLabel: string;
+    finalMessage: string;
+    diffHighlights: DiffHighlight[];
+    actionChecklist: string[];
+  };
+  recipientSimulation: {
+    personaName: string;
+    personaRole: string;
+    surfaceReply: string;
+    hiddenSubtext: string;
+    alignmentStatus: "polite_resistance" | "cautious_openness" | "genuine_alignment";
+    nextStepTip: string;
+  };
+  zhihuEcosystemDraft: ZhihuEcosystemDraft;
+  citations: CitationItem[];
+  zhidaInsight?: string;
+  regionLabel?: string;
+}
