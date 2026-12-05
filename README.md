@@ -90,3 +90,46 @@ npm run build
 ```
 
 浏览器打开 http://localhost:3000 即可使用。
+
+## 部署到 Cloudflare Workers
+
+本项目使用 [OpenNext Cloudflare 适配器](https://github.com/opennextjs/opennextjs-cloudflare)（`@opennextjs/cloudflare` + `wrangler`）部署到 Cloudflare Workers。
+
+### 方式一：GitHub 导入
+
+1. 把本仓库推送到 GitHub。
+2. 打开 Cloudflare 控制台 → **Workers & Pages → Create → 连接到 GitHub**，选择本仓库并关联。
+3. 在 **Settings → Variables and Secrets** 配置下方环境变量。
+
+### 环境变量（Cloudflare 控制台）
+
+在 Workers & Pages → `crossbay-copilot` → **Settings → Variables and Secrets** 中添加：
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `ZHIHU_ACCESS_SECRET` | Secret（加密） | 知乎开放平台 Access Secret |
+| `ZHIHU_ZHIDA_MODEL` | Variable | 直答模型，默认 `zhida-fast-1p5` |
+
+> 可选：若希望合成走 DeepSeek 而非直答，再加 Secret `LLM_API_KEY`，以及 Variable `LLM_BASE_URL=https://api.deepseek.com`、`LLM_MODEL=deepseek-chat`。
+
+### 免费套餐 CPU 时间限制（重要）
+
+Cloudflare Workers **免费套餐的 CPU 时间上限为 10ms，且无法调高**。`/api/analyze`、`/api/followup` 需要等待外部 API 返回（等待 I/O 不计入 CPU 时间），但 JSON 解析、Prompt 拼接、引用重映射等实际计算很容易超过 10ms，会触发 `CPU time limit exceeded`。
+
+- 若要稳定运行，请升级到 **Workers Paid（$5/月）**，CPU 时间上限提升到 **30 秒（默认，最高 5 分钟）**，无需改动任何配置。
+- 升级后无需修改 `wrangler.jsonc`。
+
+### 命令行部署
+
+```bash
+npx wrangler login        # 1. 登录 Cloudflare（打开浏览器授权）
+npm run deploy            # 2. 构建 + 部署（等价于 opennextjs-cloudflare build && deploy）
+```
+
+部署完成后，公开访问地址会显示在 `wrangler deploy` 输出中，形如：
+
+```
+https://crossbay-copilot.<你的账户子域>.workers.dev
+```
+
+也可在控制台 **Workers & Pages → crossbay-copilot** 页面顶部找到该 URL。

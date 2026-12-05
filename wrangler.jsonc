@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "crossbay-copilot",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  }
+  // 注意：免费套餐的 CPU 时间上限为 10ms（不可调高），/api/analyze、/api/followup
+  // 这类需要等待外部 API 的请求会超出该上限。若要可靠运行，请升级到 Workers Paid
+  //（$5/月），CPU 时间上限提升到 30 秒（默认）。升级后无需改此文件。
+}
