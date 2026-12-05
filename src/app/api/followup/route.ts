@@ -6,6 +6,8 @@ import type {
   RoleType,
 } from "@/types/crossbay";
 
+export const maxDuration = 60;
+
 type AlignmentStatus = CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"];
 type RecipientSimulation = CrossBayAnalysisResult["recipientSimulation"];
 

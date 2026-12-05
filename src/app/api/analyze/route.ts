@@ -8,6 +8,8 @@ import type {
 } from "@/types/crossbay";
 import { getScenario } from "@/lib/seedData";
 
+export const maxDuration = 60;
+
 interface AnalyzeBody {
   text?: string;
   direction?: DirectionType;
