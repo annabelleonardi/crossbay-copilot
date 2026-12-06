@@ -688,7 +688,7 @@ const OFF_TOPIC_TITLE_TERMS = [
   "签证", "租房", "买房", "移民", "留学申请",
   "旅游", "攻略", "美食", "酒店", "机票", "景点",
   "游戏", "股票", "理财", "虚拟币", "加密货币",
-  "二手车",
+  "二手车", "裁员", "被裁", "layoff",
 ];
 
 function isOffTopicTitle(title: string): boolean {
@@ -1108,16 +1108,30 @@ export async function POST(request: NextRequest) {
   const words = topicWords(text);
   const expQueries = experienceZhihuQueries(regionZh, text);
 
-  // 并行发起：全网检索 + 主知乎检索 + 全部体验式检索（一次并发，缩短总时长）。
-  const [webHits, mainZhihuHits, ...expHitsArr] = await Promise.all([
+  // 知乎检索（主检索 + 全部体验式检索，一次并发）；薄弱时等待 2s 重试一次。
+  const fetchZhihuHits = async (): Promise<CitationItem[]> => {
+    const [main, ...expArr] = await Promise.all([
+      zhihuSearch(zhihuQuery),
+      ...expQueries.map((q) => zhihuSearch(q)),
+    ]);
+    const exp = expArr
+      .flat()
+      .filter((h) => words.length === 0 || zhihuRelevance(h, words) > 0);
+    return mergeAndRankZhihu([...main, ...exp], words);
+  };
+
+  // 并行发起：全网检索 + 知乎检索（一次并发，缩短总时长）。
+  const [webHits, firstZhihuHits] = await Promise.all([
     globalSearch(webQuery),
-    zhihuSearch(zhihuQuery),
-    ...expQueries.map((q) => zhihuSearch(q)),
+    fetchZhihuHits(),
   ]);
-  const expHits = expHitsArr
-    .flat()
-    .filter((h) => words.length === 0 || zhihuRelevance(h, words) > 0);
-  const zhihuHits = mergeAndRankZhihu([...mainZhihuHits, ...expHits], words);
+  let zhihuHits = firstZhihuHits;
+  // 薄弱结果（知乎命中 < 2 条）：等待 2s 后重试一次知乎检索，尽量补齐命中。
+  if (zhihuHits.length < 2) {
+    await sleep(2000);
+    const retried = await fetchZhihuHits();
+    if (retried.length > zhihuHits.length) zhihuHits = retried;
+  }
 
   let result: CrossBayAnalysisResult;
   let source: "preset" | "llm";
@@ -1183,7 +1197,7 @@ export async function POST(request: NextRequest) {
   const cacheGrounded =
     result.officialGlobalView.keyPoints.filter((p) => p.citationId).length +
     result.zhihuLivedReality.keyPoints.filter((p) => p.citationId).length;
-  if (source === "preset" || cacheGrounded > 0) {
+  if (source === "preset" || (cacheGrounded > 0 && zhihuHits.length >= 2)) {
     resultCache.set(ck, { ts: Date.now(), payload });
   }
   return NextResponse.json(payload);
