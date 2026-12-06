@@ -515,7 +515,7 @@ async function synthesizeWithLLM(
   const asking = isQuestion(text);
 
   const system =
-    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId}],citationIds[]}, zhihuLivedReality{summary,keyPoints[{text,citationId}],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；severity 取值仅限 high | medium；postType 取值仅限 question | experience_pin。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\"}，citationId 必须指向 citations 数组里真实存在的 id（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、简洁有用），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
+    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, counterpartRead, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), lowRisk(boolean), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId}],citationIds[]}, zhihuLivedReality{summary,keyPoints[{text,citationId}],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus,nextStepTip}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；recipientSimulation.nextStepTip 必须给出具体一步建议（不要留空）；severity 取值仅限 high | medium（high 只用于「不改会明显冒犯对方、产生实质后果」的问题，轻微的语气/措辞问题一律 medium）；postType 取值仅限 question | experience_pin。lowRisk 为 boolean：对于「日常/例行请求」（如约时间、请对方抽几分钟、简单询问）只要语气得体就设为 true（可直接发送）；只有当存在会明显冒犯对方、必须改写的问题时才为 false。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\",\"quote\":\"该来源里支撑此观点的一句话（≤60字，直接从来源摘要摘录，找不到就不写 quote）\"}，citationId 必须指向 citations 数组里真实存在的 id（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、完整充分），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
 
   const searchContext = [
     formatSearchHits(webHits, "【全网搜索实时命中】"),
@@ -524,8 +524,8 @@ async function synthesizeWithLLM(
 
   const user = `用户角色：${ROLE_LABEL[role]}；对方地区/文化背景：${regionLabel}；双方关系：${relationship}；目标语言：${targetLang}。${hasRegion ? "" : "对方地区未指定：请使用中性的对接人称呼（如「本地对接人 / Local Counterpart」），不要假设具体国家、人名或口音。"}${
     asking
-      ? "这是一条提问/求助：请先用 directAnswer 基于检索事实直接回答（要正面回答对方真正问的问题，不要套话），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；因为输入是问题而非原文草稿，diffHighlights 请返回空数组 []。"
-      : "这是一段待发送的草稿：请直接输出校准话术，directAnswer 留空。"
+      ? "这是一条提问/求助：请先用 directAnswer 基于检索事实完整回答（要正面回答对方真正问的问题，不要套话），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；因为输入是问题而非原文草稿，diffHighlights 请返回空数组 []，counterpartRead 留空。"
+      : "这是一段待发送的草稿：请直接输出校准话术，directAnswer 留空；在 counterpartRead 写一段「这句话对方会怎么读」的解读（对方会怎么理解、可能的潜台词与顾虑）。"
   }用户草稿/问题：\n${text}\n\n${searchContext}\n\n请综合上述实时命中事实与用户诉求，输出完整 JSON。`;
 
   // 最多尝试两次（自动重试一次），避免一次抖动就退回 mock。
@@ -571,7 +571,12 @@ function coerceKeyPoints(v: unknown): GroundedPoint[] {
       const text = typeof o.text === "string" ? o.text.trim() : "";
       if (!text) continue;
       const citationId = typeof o.citationId === "string" ? o.citationId : undefined;
-      out.push(citationId ? { text, citationId } : { text });
+      const quote = typeof o.quote === "string" ? o.quote.trim().slice(0, 60) : undefined;
+      if (citationId) {
+        out.push(quote ? { text, citationId, quote } : { text, citationId });
+      } else {
+        out.push({ text });
+      }
     }
   }
   return out;
@@ -641,7 +646,9 @@ function coerceResult(
       : undefined,
     citations: arr(raw.citations),
     directAnswer: s(raw.directAnswer) || undefined,
+    counterpartRead: s(raw.counterpartRead) || undefined,
     asking,
+    lowRisk: typeof raw.lowRisk === "boolean" ? raw.lowRisk : undefined,
   };
 }
 
@@ -689,6 +696,142 @@ function isMachineAuthor(author: string): boolean {
   if (!author) return false;
   if (/\b(www|http|\.com|\.org|\.io|\.net|\.edu)\b/i.test(author)) return false;
   return /\b(gpt|chatgpt|openai|claude|gemini|bard|llm|ai)\b/i.test(author);
+}
+
+// 按赞数、评论数降序排列知乎命中；若存在有赞命中，则隐藏 0 赞的弱命中。
+function rankZhihu(hits: CitationItem[]): CitationItem[] {
+  const sorted = [...hits].sort(
+    (a, b) =>
+      (b.voteUpCount ?? -1) - (a.voteUpCount ?? -1) ||
+      (b.commentCount ?? -1) - (a.commentCount ?? -1),
+  );
+  const hasVotes = sorted.some((c) => (c.voteUpCount ?? 0) > 0);
+  return hasVotes ? sorted.filter((c) => (c.voteUpCount ?? 0) > 0) : sorted;
+}
+
+// 抽取消息主题词（中文检索词，用于相关性排序与体验式检索过滤）。
+function topicWords(text: string): string[] {
+  return extractKeywords(text).zh.split(/\s+/).filter(Boolean);
+}
+
+// 相关性：主题词在标题/摘要中出现的个数。
+function zhihuRelevance(hit: CitationItem, words: string[]): number {
+  const hay = `${hit.title ?? ""} ${hit.snippet ?? ""}`.toLowerCase();
+  return words.reduce((n, w) => (hay.includes(w.toLowerCase()) ? n + 1 : n), 0);
+}
+
+// 跨多个检索词合并知乎命中：去重后按「主题相关性 → 赞数 → 评论数」重排，并截断到最多 10 条。
+function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): CitationItem[] {
+  const seen = new Set<string>();
+  const deduped: CitationItem[] = [];
+  for (const h of hits) {
+    const key = h.url || h.title;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(h);
+  }
+  const scored = deduped.map((h) => ({ h, rel: words.length ? zhihuRelevance(h, words) : 0 }));
+  scored.sort(
+    (a, b) =>
+      b.rel - a.rel ||
+      (b.h.voteUpCount ?? -1) - (a.h.voteUpCount ?? -1) ||
+      (b.h.commentCount ?? -1) - (a.h.commentCount ?? -1),
+  );
+  const ranked = scored.map((s) => s.h);
+  const hasVotes = ranked.some((c) => (c.voteUpCount ?? 0) > 0);
+  const filtered = hasVotes ? ranked.filter((c) => (c.voteUpCount ?? 0) > 0) : ranked;
+  return filtered.slice(0, 10);
+}
+
+// 从来源摘要里找出「最能支撑某观点」的一句话（≤60 字窗口，按 2-gram 重叠选窗）。
+// 找不到任何重叠时返回 undefined（此时不为该观点展示引言，而非退回开头几行）。
+function bestSupportingPassage(snippet: string, pointText: string): string | undefined {
+  const s = snippet.trim();
+  if (!s) return undefined;
+  if (s.length <= 60) {
+    return overlapScore(s, pointText) > 0 ? s : undefined;
+  }
+  const WINDOW = 60;
+  let best = "";
+  let bestScore = 0;
+  for (let start = 0; start <= s.length - WINDOW; start += 1) {
+    const window = s.slice(start, start + WINDOW);
+    const score = overlapScore(window, pointText);
+    if (score > bestScore) {
+      bestScore = score;
+      best = window;
+    }
+  }
+  return bestScore > 0 ? best.trim() : undefined;
+}
+
+// 2-gram 重叠，用于把无来源的观点匹配到最相关的引用。
+function bigramsOf(s: string): Set<string> {
+  const out = new Set<string>();
+  const t = s.replace(/\s+/g, "");
+  for (let i = 0; i < t.length - 1; i += 1) out.add(t.slice(i, i + 2));
+  return out;
+}
+
+function overlapScore(a: string, b: string): number {
+  const A = bigramsOf(a);
+  const B = bigramsOf(b);
+  let n = 0;
+  for (const g of A) if (B.has(g)) n += 1;
+  return n;
+}
+
+// 为每个 keyPoint 补齐来源 id 与一手引言（先认模型给的 id，失效则按相关性匹配）。
+// 引言只保留「能支撑该观点」的段落：优先模型给的 quote，否则从摘要里选重叠最高的窗口；
+// 两者都没有就省略 quote（前端不会用摘要开头几行顶替）。
+function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult {
+  const attach = (points: GroundedPoint[], pool: CitationItem[]): GroundedPoint[] =>
+    points.map((p) => {
+      const explicit =
+        p.citationId && pool.some((c) => c.id === p.citationId)
+          ? pool.find((c) => c.id === p.citationId)!
+          : null;
+      if (explicit) {
+        const quote =
+          (p.quote?.trim() ? p.quote.trim().slice(0, 60) : undefined) ??
+          bestSupportingPassage(explicit.snippet, p.text);
+        return quote
+          ? { text: p.text, citationId: explicit.id, quote }
+          : { text: p.text, citationId: explicit.id };
+      }
+      if (!pool.length) return p;
+      let best = pool[0];
+      let bestScore = -1;
+      for (const c of pool) {
+        const s = overlapScore(p.text, `${c.title} ${c.snippet}`);
+        if (s > bestScore) {
+          bestScore = s;
+          best = c;
+        }
+      }
+      const quote = bestSupportingPassage(best.snippet, p.text);
+      return quote
+        ? { text: p.text, citationId: best.id, quote }
+        : { text: p.text, citationId: best.id };
+    });
+
+  return {
+    ...result,
+    officialGlobalView: {
+      ...result.officialGlobalView,
+      keyPoints: attach(
+        result.officialGlobalView.keyPoints,
+        result.citations.filter((c) => c.sourceType === "web"),
+      ),
+    },
+    zhihuLivedReality: {
+      ...result.zhihuLivedReality,
+      keyPoints: attach(
+        result.zhihuLivedReality.keyPoints,
+        result.citations.filter((c) => c.sourceType === "zhihu"),
+      ),
+    },
+  };
 }
 
 // 注意：查询参数名为 `Query`（大写 Q）、`Count`（大写 C）。
@@ -740,12 +883,7 @@ async function fetchZhihu(
     }));
 
     if (sourceType === "zhihu") {
-      // 按赞数降序；若存在有赞的高质量命中，则只保留有赞的，隐藏 0 赞。
-      const sorted = [...raw].sort(
-        (a, b) => (b.voteUpCount ?? -1) - (a.voteUpCount ?? -1),
-      );
-      const hasVotes = sorted.some((c) => (c.voteUpCount ?? 0) > 0);
-      return hasVotes ? sorted.filter((c) => (c.voteUpCount ?? 0) > 0) : sorted;
+      return rankZhihu(raw);
     }
     // 全网命中：过滤机器生成的作者（如 "by GPT-4o Mini"）。
     return raw.filter((c) => !isMachineAuthor(c.authorName ?? c.authorOrDomain));
@@ -771,6 +909,19 @@ function deriveQueries(
     zhihuQuery: `${regionZhName(regionLabel)} ${kw.zh || "跨境沟通"} 职场 沟通 跨文化`,
     webQuery: `${regionEnName(regionLabel)} ${kw.en || "cross-cultural communication"} workplace communication culture`,
   };
+}
+
+// 生成 2-3 条「体验式」知乎检索词（如「去了<地区>才知道 <话题>」「在<地区>工作是种怎样的体验」）。
+function experienceZhihuQueries(regionZh: string, topic: string): string[] {
+  const r = (regionZh === UNSPECIFIED_REGION ? "海外" : regionZh)
+    .split("/")[0]
+    .trim();
+  const t = (topic || "职场").trim();
+  return [
+    `去了${r}才知道 ${t}`,
+    `在${r}工作是种怎样的体验`,
+    `为什么很难融入 ${r}`,
+  ];
 }
 
 // 用实时命中替换占位引用，并同步修正各处 citationIds，避免悬空引用。
@@ -933,6 +1084,14 @@ export async function POST(request: NextRequest) {
     webQuery = fb.webQuery;
   }
 
+  // 追加「体验式」知乎检索（仅保留与主题相关的命中），合并去重后按相关性→赞→评论重排。
+  const words = topicWords(text);
+  const expQueries = experienceZhihuQueries(regionZh, extractKeywords(text).zh);
+  const expHits = (await Promise.all(expQueries.map((q) => zhihuSearch(q))))
+    .flat()
+    .filter((h) => words.length === 0 || zhihuRelevance(h, words) > 0);
+  zhihuHits = mergeAndRankZhihu([...zhihuHits, ...expHits], words);
+
   let result: CrossBayAnalysisResult;
   let source: "preset" | "llm";
   if (isExactPreset) {
@@ -944,8 +1103,7 @@ export async function POST(request: NextRequest) {
       r.officialGlobalView.keyPoints.filter((p) => p.citationId).length +
       r.zhihuLivedReality.keyPoints.filter((p) => p.citationId).length;
 
-    const isHollow = (r: CrossBayAnalysisResult): boolean =>
-      groundedCount(r) === 0 || r.hiddenFrictions.length === 0;
+    const isHollow = (r: CrossBayAnalysisResult): boolean => groundedCount(r) === 0;
 
     let llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
     if (llm && isHollow(llm)) {
@@ -964,6 +1122,7 @@ export async function POST(request: NextRequest) {
 
   // 用实时命中替换占位引用（并按位置修正 citationIds），同步写入真实检索词。
   result = mergeLiveCitations(result, webHits, zhihuHits);
+  result = groundKeyPoints(result);
   result = { ...result, searchQueriesUsed: { zhihuQuery, webQuery }, regionLabel: regionZh };
 
   // 不信任模型自报分值：按摩擦点数量重算现实落差（20 基础 + 20/高危 + 10/中危，上限 95）。
@@ -985,11 +1144,11 @@ export async function POST(request: NextRequest) {
 
   await sleep(300);
   const payload = { result, source };
-  // 只缓存「非空洞」结果：有带来源的观点且有摩擦点，避免把空洞结果缓存住。
+  // 只缓存「非空洞」结果：有带来源的观点即可（低风险、无摩擦点的结果也应缓存）。
   const cacheGrounded =
     result.officialGlobalView.keyPoints.filter((p) => p.citationId).length +
     result.zhihuLivedReality.keyPoints.filter((p) => p.citationId).length;
-  if (source === "preset" || (cacheGrounded > 0 && result.hiddenFrictions.length > 0)) {
+  if (source === "preset" || cacheGrounded > 0) {
     resultCache.set(ck, { ts: Date.now(), payload });
   }
   return NextResponse.json(payload);

@@ -24,7 +24,7 @@ export const seedScenarios: SeedScenario[] = [
   {
     id: "jakarta-kpi",
     title: "出海印尼 · 催办周五死线与 KPI",
-    chipLabel: "印尼催办死线",
+    chipLabel: "催办印尼同事怕伤面子",
     direction: "cn_to_id",
     role: "manager",
     sampleText:
@@ -180,7 +180,7 @@ export const seedScenarios: SeedScenario[] = [
   {
     id: "hk-compliance",
     title: "深港协作 · 敏捷灰度 vs 合规流程",
-    chipLabel: "香港合规灰度",
+    chipLabel: "灰度上线怕合规不批",
     direction: "sz_to_hk",
     role: "product_ops",
     sampleText:
@@ -335,7 +335,7 @@ export const seedScenarios: SeedScenario[] = [
   {
     id: "gba-onboarding",
     title: "湾区双城 · 深港实习与跨文化入职",
-    chipLabel: "深港实习入职",
+    chipLabel: "香港实习怕说错话",
     direction: "gba_ops",
     role: "intern_talent",
     sampleText:
@@ -494,3 +494,47 @@ export function getScenario(id: string | undefined | null): SeedScenario | undef
   if (!id) return undefined;
   return seedScenarios.find((s) => s.id === id);
 }
+
+// 首屏「起点场景」卡片：每个预填一条真实示例消息 + 地区。
+export interface StartPoint {
+  id: string;
+  title: string;
+  description: string;
+  message: string;
+  region: string;
+  direction: DirectionType;
+  role: RoleType;
+}
+
+export const startPoints: StartPoint[] = [
+  {
+    id: "hk-work",
+    title: "内地人在香港工作",
+    description: "语言切换、办公室潜规则、融入本地团队",
+    message:
+      "我刚从内地调到香港工作，第一次参加团队周会，同事都用粤语讨论、邮件也全是英文，我有点跟不上。该主动问清楚沟通语言，还是先默默观察？",
+    region: "香港",
+    direction: "sz_to_hk",
+    role: "intern_talent",
+  },
+  {
+    id: "expat-team",
+    title: "外派管理本地团队",
+    description: "催办死线、跨文化管理、不伤面子",
+    message:
+      "周五前必须把 Q4 印尼业务 KPI 报表交上来，麻烦 Budi 团队务必准时完成，不要再拖到最后了。",
+    region: "印尼（雅加达）",
+    direction: "cn_to_id",
+    role: "manager",
+  },
+  {
+    id: "global-collab",
+    title: "在跨国团队和海外同事协作",
+    description: "给海外同事提反馈、催进度、不显得指责",
+    message:
+      "给美国合作同事写反馈，想说他目前方案推进太慢、需要加快节奏，但又不想让他觉得我在指责他。",
+    region: "美国",
+    direction: "gba_ops",
+    role: "product_ops",
+  },
+];
