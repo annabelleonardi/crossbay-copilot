@@ -306,8 +306,11 @@ function isQuestion(text: string): boolean {
   // 疑问句尾：？/ ? / 吗 / 呢 / 么
   if (/[？?]$/.test(t)) return true;
   if (/(吗|呢|么)[！!。.]?$/.test(t)) return true;
-  // 疑问词（中文 + 英文），位置不限于句首。
-  return /(怎么|如何|为什么|为何|什么|怎样|怎么办|该不该|要不要|能不能|是否|咋|多少|哪些|有没有|求教|请教|请问|how|what|why|should|can|could|would|does|is\s+it|do\s+i)/i.test(t);
+  // 中文疑问词（位置不限）。
+  if (/(怎么|如何|为什么|为何|什么|怎样|怎么办|该不该|要不要|能不能|是否|咋|多少|哪些|有没有|求教|请教|请问)/.test(t)) return true;
+  // 英文疑问：仅当以疑问词/助动词/情态动词开头的倒装问句（词边界）。
+  // 「Please…」「I'm afraid…cannot…」等祈使/陈述句不属于疑问。
+  return /^(?:how|what|why|when|where|which|who|can|could|would|should|will|do|does|did|is|are)\b/i.test(t);
 }
 
 interface LlmProvider {
