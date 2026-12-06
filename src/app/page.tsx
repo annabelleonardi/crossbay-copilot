@@ -345,7 +345,7 @@ export default function Home() {
           <div className="mb-2 text-sm font-semibold text-zinc-700">
             从一个场景开始
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             {startPoints.map((sp) => (
               <button
                 key={sp.id}
@@ -525,6 +525,11 @@ export default function Home() {
                 <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
                   {directAnswerText}
                 </p>
+                {zhihuCount < 3 ? (
+                  <p className="mt-2 text-xs text-zinc-400">
+                    知乎上关于这个话题的讨论较少，部分建议来自通用经验。
+                  </p>
+                ) : null}
               </section>
             ) : counterpartReadText ? (
               <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-5">
@@ -536,6 +541,11 @@ export default function Home() {
                 <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
                   {counterpartReadText}
                 </p>
+                {zhihuCount < 3 ? (
+                  <p className="mt-2 text-xs text-zinc-400">
+                    知乎上关于这个话题的讨论较少，部分建议来自通用经验。
+                  </p>
+                ) : null}
               </section>
             ) : null}
 

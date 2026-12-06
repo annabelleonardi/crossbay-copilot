@@ -537,4 +537,14 @@ export const startPoints: StartPoint[] = [
     direction: "gba_ops",
     role: "product_ops",
   },
+  {
+    id: "business-trip",
+    title: "出差或外派前，了解当地",
+    description: "商务礼仪、见面寒暄、本地习惯",
+    message:
+      "下个月要去印尼雅加达出差见客户，商务场合有什么本地习惯要注意",
+    region: "印尼",
+    direction: "cn_to_id",
+    role: "manager",
+  },
 ];
