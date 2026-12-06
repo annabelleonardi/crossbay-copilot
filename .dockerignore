@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+.env.local
+.env*.local
+.wrangler
+.open-next
+cloudflare-env.d.ts
+README.md
+*.log
+.DS_Store
