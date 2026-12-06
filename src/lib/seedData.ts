@@ -522,7 +522,7 @@ export const startPoints: StartPoint[] = [
     title: "外派管理本地团队",
     description: "催办死线、跨文化管理、不伤面子",
     message:
-      "周五前必须把 Q4 印尼业务 KPI 报表交上来，麻烦 Budi 团队务必准时完成，不要再拖到最后了。",
+      "印尼本地团队的交付总是拖延，答应得很爽快但经常交不出来，我作为外派负责人该怎么催进度又不伤对方面子",
     region: "印尼（雅加达）",
     direction: "cn_to_id",
     role: "manager",
