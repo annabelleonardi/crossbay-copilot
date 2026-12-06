@@ -91,7 +91,7 @@ function SectionTitle({
     <div className="mb-3 flex items-start gap-2">
       <div className="mt-0.5 text-zinc-400">{icon}</div>
       <div>
-        <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+        <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
           {title}
         </h3>
         {subtitle ? (
@@ -376,7 +376,7 @@ export default function Home() {
 
         {/* Input & Scenario Control Bar */}
         <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
+          <h2 className="text-3xl font-semibold tracking-tight text-zinc-900">
             发送前，先排练一次这场对话
           </h2>
           <p className="mb-4 mt-1 text-sm text-zinc-500">
@@ -536,7 +536,7 @@ export default function Home() {
                   title="先回答你的问题"
                   subtitle="基于实时检索事实的直接研判，再往下是可发送的草稿话术"
                 />
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-700">
                   {directAnswerText}
                 </p>
                 {zhihuCount < 3 ? (
@@ -552,7 +552,7 @@ export default function Home() {
                   title="这句话对方会怎么读"
                   subtitle="先看对方可能的解读与潜台词，再决定怎么改"
                 />
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-700">
                   {counterpartReadText}
                 </p>
                 {zhihuCount < 3 ? (
@@ -659,7 +659,7 @@ export default function Home() {
                     {copied ? "已复制" : "复制话术"}
                   </button>
                 </div>
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-800">
+                <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-800">
                   {result.calibratedOutput.finalMessage}
                 </p>
               </div>
@@ -1001,7 +1001,7 @@ export default function Home() {
                       <AlertTriangle className="h-4 w-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+                      <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
                         现实落差计
                       </h3>
                       <p className="text-xs text-zinc-500">
