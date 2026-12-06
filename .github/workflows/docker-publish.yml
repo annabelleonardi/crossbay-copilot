@@ -30,6 +30,8 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/crossbay-copilot:latest
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/crossbay-copilot:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/crossbay-copilot:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
