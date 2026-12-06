@@ -155,6 +155,15 @@ function regionLanguage(region: string): string {
   return REGION_LANG[region] ?? "英语（通用商务英语）";
 }
 
+// 确定性兜底：当目标语言为日语时，把开头的英文称谓替换为「〇〇様」，不依赖模型自觉。
+function fixJapaneseGreeting(finalMessage: string, targetLangLabel: string): string {
+  if (!targetLangLabel.startsWith("日语")) return finalMessage;
+  return finalMessage.replace(
+    /^(?:Hi|Hello|Dear)\s*[\[（]?\s*Name\s*[\]）]?\s*[,，:：]?\s*/i,
+    "「〇〇様」\n",
+  );
+}
+
 // 从消息文本推断双方关系（带方向箭头、上下级、客户、面试等）。
 function inferRelationship(text: string, role: RoleType): string {
   const arrow = text.match(/([^，。；;\n]{2,24})\s*(?:→|->|=>|—>)\s*([^，。；;\n]{2,24})/);
@@ -1157,6 +1166,10 @@ export async function POST(request: NextRequest) {
     ...result,
     calibratedOutput: {
       ...result.calibratedOutput,
+      finalMessage: fixJapaneseGreeting(
+        result.calibratedOutput.finalMessage,
+        regionLanguage(regionZh),
+      ),
       diffHighlights: result.calibratedOutput.diffHighlights.map((d) => ({
         ...d,
         isExample: !text.includes(d.originalPhrase),
