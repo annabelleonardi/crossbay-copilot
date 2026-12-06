@@ -251,11 +251,14 @@ function isOutOfScope(text: string): boolean {
   const latin = (t.match(/[a-z]/g) || []).length;
   const total = t.replace(/\s/g, "").length;
   if (total > 0 && latin / total > 0.5) return false;
+  // 提到任何已知地区（如「出差去日本」）即视为跨境职场相关，不再因缺关键词误判。
+  if (inferRegionFromText(text)) return false;
   const relevant = [
     "跨境", "出海", "香港", "印尼", "东南亚", "湾区", "深港", "深圳", "港澳", "海外",
     "同事", "团队", "老板", "主管", "领导", "客户", "合作", "沟通", "会议", "邮件",
     "汇报", "催", "死线", "deadline", "上线", "合规", "面试", "实习", "入职", "求职",
     "职场", "跨文化", "考核", "kpi", "灰度", "审批", "谈判", "对接", "外派", "涨薪", "加薪",
+    "出差", "礼物", "送礼",
     "boss", "team", "colleague", "manager", "meeting", "email", "interview", "intern",
     "cross-border", "oversea", "onboard", "compliance", "workplace", "counterpart",
     "schedule", "client", "confirm", "escalate", "escalation", "feedback", "apology",
@@ -683,6 +686,15 @@ function isOffTopicTitle(title: string): boolean {
   return OFF_TOPIC_TITLE_TERMS.some((t) => title.includes(t));
 }
 
+// 招聘/求职类帖子（招人、岗位、内推等）：只有当消息本身是求职相关时才保留，否则视为无关来源。
+const JOB_LISTING_TITLE_TERMS = [
+  "招聘", "岗位", "人才", "内推", "秋招", "春招", "校招", "社招", "简历", "猎头", "招人", "实习岗",
+];
+
+function isJobListing(title: string): boolean {
+  return JOB_LISTING_TITLE_TERMS.some((t) => title.includes(t));
+}
+
 // 跨多个检索词合并知乎命中：先丢弃明显无关（二手拍卖/邮箱推荐等）或与主题零重合的命中，
 // 再按「主题相关性 → 赞数 → 评论数」重排。目标 4-6 条来源；不足 4 条时保留 0 赞命中补齐。
 function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): CitationItem[] {
@@ -695,10 +707,14 @@ function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): Citation
     deduped.push(h);
   }
   const domainFiltered = deduped.filter((h) => !isOffTopicTitle(h.title ?? ""));
-  const scored = domainFiltered.map((h) => ({ h, rel: words.length ? zhihuRelevance(h, words) : 0 }));
-  // 丢弃零相关性命中；若因此一个都不剩，退回剩余命中（按赞数排序）以免空结果。
-  const relevant = words.length ? scored.filter((s) => s.rel > 0) : scored;
-  const pool = relevant.length > 0 ? relevant : scored;
+  // 非求职类消息（如排期/催进度/带礼物）不展示招聘帖。
+  const jobSeeking = words.some((w) => /实习|求职|面试|入职|招聘|找工作|岗位/.test(w));
+  const jobFiltered = jobSeeking
+    ? domainFiltered
+    : domainFiltered.filter((h) => !isJobListing(h.title ?? ""));
+  const scored = jobFiltered.map((h) => ({ h, rel: words.length ? zhihuRelevance(h, words) : 0 }));
+  // 丢弃零相关性命中（与主题无关的帖子）；不退回 0 相关命中以免展示无关来源。
+  const pool = words.length ? scored.filter((s) => s.rel > 0) : scored;
   pool.sort(
     (a, b) =>
       b.rel - a.rel ||
@@ -808,6 +824,24 @@ function groundKeyPoints(result: CrossBayAnalysisResult, topicTerms: string[] = 
   };
 }
 
+// 全局串行队列：一次只发一个知乎请求，避免并发请求（多标签/多用户同时分析）触发限流
+// （Code 30001）导致来源骤降到 0-1 条。
+let zhihuQueue: Promise<unknown> = Promise.resolve();
+function enqueueZhihu<T>(task: () => Promise<T>): Promise<T> {
+  const run = zhihuQueue.then(
+    async () => {
+      await sleep(200);
+      return task();
+    },
+    async () => {
+      await sleep(200);
+      return task();
+    },
+  );
+  zhihuQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 // 注意：查询参数名为 `Query`（大写 Q）、`Count`（大写 C）。
 async function fetchZhihu(
   sourceType: "zhihu" | "web",
@@ -832,11 +866,11 @@ async function fetchZhihu(
 
   let data: ZhihuApiResponse | null;
   try {
-    data = await attempt();
+    data = await enqueueZhihu(attempt);
     // Code 30001 = 限流：稍等后重试一次，而非直接丢弃本次检索。
     if (data && data.Code === 30001) {
       await sleep(1500);
-      data = await attempt();
+      data = await enqueueZhihu(attempt);
     }
   } catch {
     return [];
@@ -910,9 +944,10 @@ function experienceZhihuQueries(regionZh: string, text: string): string[] {
   const r = (regionZh === UNSPECIFIED_REGION ? "海外" : regionZh)
     .split("/")[0]
     .trim();
-  const t = (extractKeywords(text).zh || "职场").trim();
+  const t = (extractKeywords(text).zh || "").trim();
+  const topic = t || "沟通";
   const queries = [
-    `去了${r}才知道 ${t}`,
+    `${r}职场 ${topic}`,
     `在${r}工作是种怎样的体验`,
     `为什么很难融入 ${r}`,
   ];

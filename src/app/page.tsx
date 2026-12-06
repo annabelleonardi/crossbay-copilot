@@ -643,13 +643,19 @@ export default function Home() {
             ) : null}
 
             {/* (c) 知乎证据 */}
-            {hasZhihu ? (
+            {(hasZhihu || zhihuCount > 0) ? (
               <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5">
                 <SectionTitle
                   icon={<MessageSquare className="h-4 w-4" />}
                   title="知乎社区一手踩坑现实"
                   subtitle="知乎搜索"
                 />
+                {zhihuCount < 2 ? (
+                  <p className="text-sm leading-relaxed text-zinc-500">
+                    知乎相关讨论较少，本次主要参考全网规范与公开资料。
+                  </p>
+                ) : (
+                  <>
                 <p className="mb-3 text-sm leading-relaxed text-zinc-700">
                   {result.zhihuLivedReality.summary}
                 </p>
@@ -742,6 +748,8 @@ export default function Home() {
                       ))}
                   </div>
                 ) : null}
+                  </>
+                )}
               </section>
             ) : null}
 
