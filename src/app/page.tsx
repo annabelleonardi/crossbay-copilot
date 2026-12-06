@@ -124,6 +124,7 @@ export default function Home() {
   const [ecoCopied, setEcoCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<"followup" | "ecosystem">("followup");
   const [outOfScope, setOutOfScope] = useState<string | null>(null);
+  const [retryState, setRetryState] = useState<{ message: string } | null>(null);
   const [source, setSource] = useState<"preset" | "llm" | "mock" | null>(null);
   const [hasLiveResult, setHasLiveResult] = useState(false);
   const [progressStep, setProgressStep] = useState(0);
@@ -152,6 +153,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     setOutOfScope(null);
+    setRetryState(null);
     try {
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -164,7 +166,14 @@ export default function Home() {
         outOfScope?: boolean;
         guidance?: string;
         source?: "preset" | "llm" | "mock";
+        failed?: boolean;
+        message?: string;
       };
+      if (data.failed) {
+        setResult(null);
+        setRetryState({ message: data.message ?? "实时研判暂时失败，请稍后重试。" });
+        return;
+      }
       if (data.outOfScope) {
         setResult(null);
         setOutOfScope(data.guidance ?? "请提供一段跨境/湾区职场沟通相关的内容。");
@@ -400,6 +409,22 @@ export default function Home() {
           </div>
         ) : null}
 
+        {retryState ? (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{retryState.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => runAnalysis()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100"
+            >
+              重试
+            </button>
+          </div>
+        ) : null}
+
         {/* Loading: multi-step live pipeline */}
         {loading ? (
           <div className="mt-6 rounded-2xl border border-zinc-200 bg-white px-6 py-12">
@@ -460,6 +485,20 @@ export default function Home() {
                 内置典型场景示例 · 点击「开始跨文化诊断与预演」或修改文本以触发知乎实时检索
               </div>
             )}
+
+            {/* 提问/求助：先回答，再给草稿 */}
+            {result.directAnswer ? (
+              <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-5">
+                <SectionTitle
+                  icon={<Sparkles className="h-4 w-4" />}
+                  title="先回答你的问题"
+                  subtitle="基于实时检索事实的直接研判，再往下是可发送的草稿话术"
+                />
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                  {result.directAnswer}
+                </p>
+              </section>
+            ) : null}
 
             {/* Answer-First: Calibrated Ready-to-Send Message */}
             <section className="rounded-2xl border-2 border-indigo-200 bg-white p-5 shadow-sm">

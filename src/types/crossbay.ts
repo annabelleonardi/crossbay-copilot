@@ -73,4 +73,6 @@ export interface CrossBayAnalysisResult {
   citations: CitationItem[];
   zhidaInsight?: string;
   regionLabel?: string;
+  // 当用户输入是「提问/求助」而非草稿时，先给出的、基于检索事实的直接回答。
+  directAnswer?: string;
 }

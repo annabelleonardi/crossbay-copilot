@@ -5,6 +5,7 @@ import type {
   DirectionType,
   RoleType,
 } from "@/types/crossbay";
+import { enqueueLlm } from "@/lib/llmQueue";
 
 export const maxDuration = 60;
 
@@ -187,22 +188,28 @@ async function simulateWithLLM(input: SimulateInput): Promise<RecipientSimulatio
       headers["X-Request-Timestamp"] = Math.floor(Date.now() / 1000).toString();
     }
 
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        temperature: 0.6,
-        response_format: { type: "json_object" },
+    const res = await enqueueLlm(() =>
+      fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature: 0.6,
+          response_format: { type: "json_object" },
+        }),
+        signal: controller.signal,
       }),
-      signal: controller.signal,
-    });
+    );
     clearTimeout(timeout);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.error(`[zhihu:${model}] followup non-ok ${res.status} ${errBody.slice(0, 600)}`);
+      return null;
+    }
 
     const data = (await res.json()) as {
       choices?: { message?: { content?: string } }[];

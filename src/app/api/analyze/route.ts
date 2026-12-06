@@ -7,6 +7,7 @@ import type {
   RoleType,
 } from "@/types/crossbay";
 import { getScenario } from "@/lib/seedData";
+import { enqueueLlm } from "@/lib/llmQueue";
 
 export const maxDuration = 60;
 
@@ -286,16 +287,11 @@ function extractJson(raw: string): unknown | null {
   }
 }
 
-// 从模型自然语言回答里提取一段「英文引用」作为最终话术（知乎直答常输出引用块）。
-function extractEnglishQuote(raw: string): string | null {
-  const matches = raw.match(/"([^"\n]{40,})"/g);
-  if (!matches) return null;
-  for (const m of matches) {
-    const inner = m.slice(1, -1);
-    const letters = inner.match(/[a-zA-Z]/g)?.length ?? 0;
-    if (letters / Math.max(inner.length, 1) > 0.6) return inner;
-  }
-  return null;
+// 判断输入是「提问/求助」还是「待发送的草稿」。
+function isQuestion(text: string): boolean {
+  const t = text.trim();
+  if (/[？?]$/.test(t)) return true;
+  return /^(怎么|如何|为什么|为何|什么|怎样|怎么办|该不该|要不要|能不能|是否|咋|how|what|why|should|can|would|does|is\s+it|do\s+i)/i.test(t);
 }
 
 interface LlmProvider {
@@ -346,6 +342,62 @@ function llmConfig(): LlmProvider | null {
   return null;
 }
 
+// 一次 chat/completions 调用：只返回模型文本或 null，失败时把 Zhihu 返回的错误体打到日志。
+async function callChatCompletions(
+  config: LlmProvider,
+  messages: Array<{ role: string; content: string }>,
+  temperature: number,
+  timeoutMs: number,
+): Promise<string | null> {
+  const { key, baseUrl, model, needsTimestamp } = config;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${key}`,
+  };
+  if (needsTimestamp) {
+    headers["X-Request-Timestamp"] = Math.floor(Date.now() / 1000).toString();
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature,
+        response_format: { type: "json_object" },
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.error(
+        `[zhihu:${model}] non-ok ${res.status} ${errBody.slice(0, 600)}`,
+      );
+      return null;
+    }
+
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) {
+      console.error(`[zhihu:${model}] empty content`, JSON.stringify(data).slice(0, 300));
+      return null;
+    }
+    return content;
+  } catch (err) {
+    clearTimeout(timeout);
+    console.error(`[zhihu:${model}] call error`, err);
+    return null;
+  }
+}
+
 function formatSearchHits(hits: CitationItem[], label: string): string {
   if (!hits.length) return `${label}：无（未接入或未命中）。`;
   return `${label}：\n${hits
@@ -379,7 +431,6 @@ async function preprocessWithLLM(
 ): Promise<PreprocessResult | null> {
   const config = llmConfig();
   if (!config) return null;
-  const { key, baseUrl, model, needsTimestamp } = config;
 
   const system =
     "你是跨文化沟通意图解析器。根据用户消息与可选地区，输出严格 JSON（不要 Markdown、不要额外文字），字段：regionZh（对方地区中文名；未指定则返回「未指定地区 · 按通用跨境场景分析」）、regionEn（英文名；未指定则返回 cross-border）、relationship（双方关系，如「下属 → 上级」「服务方 → 客户」）、zhihuQuery（简短中文检索词，3-5 个关键词）、webQuery（简短英文检索词，3-5 个关键词）、inScope（布尔，是否属于跨境/职场沟通话题）。";
@@ -387,34 +438,17 @@ async function preprocessWithLLM(
   const user = `用户填写的地区（可空）：${regionContext ?? ""}\n用户消息：\n${text}\n\n请输出 JSON。`;
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6_000);
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-    };
-    if (needsTimestamp) {
-      headers["X-Request-Timestamp"] = Math.floor(Date.now() / 1000).toString();
-    }
-
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [
+    const content = await enqueueLlm(() =>
+      callChatCompletions(
+        config,
+        [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const content = data.choices?.[0]?.message?.content;
+        0.2,
+        6_000,
+      ),
+    );
     if (!content) return null;
     const parsed = extractJson(content);
     if (!parsed || typeof parsed !== "object") return null;
@@ -471,84 +505,49 @@ async function synthesizeWithLLM(
 ): Promise<CrossBayAnalysisResult | null> {
   const config = llmConfig();
   if (!config) return null;
-  const { key, baseUrl, model, needsTimestamp } = config;
 
   const hasRegion = regionLabel !== UNSPECIFIED_REGION;
   const targetLang = hasRegion ? regionLanguage(regionLabel) : "英语（由模型按对方地区判断）";
+  const asking = isQuestion(text);
 
   const system =
-    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), gapSummary, officialGlobalView{summary,keyPoints[],citationIds[]}, zhihuLivedReality{summary,keyPoints[],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；severity 取值仅限 high | medium；postType 取值仅限 question | experience_pin；citationIds 使用 [WEB-1]/[ZH-1] 之类的占位符并同步放入 citations 数组；zhihuEcosystemDraft 要生成一篇真实可发的知乎内容（提问或踩坑复盘 Pin），targetTopicTags 给 3-5 个真实话题标签。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。";
+    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), gapSummary, officialGlobalView{summary,keyPoints[],citationIds[]}, zhihuLivedReality{summary,keyPoints[],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；severity 取值仅限 high | medium；postType 取值仅限 question | experience_pin；citationIds 使用 [WEB-1]/[ZH-1] 之类的占位符并同步放入 citations 数组；zhihuEcosystemDraft 要生成一篇真实可发的知乎内容（提问或踩坑复盘 Pin），targetTopicTags 给 3-5 个真实话题标签。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、简洁有用），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
 
   const searchContext = [
     formatSearchHits(webHits, "【全网搜索实时命中】"),
     formatSearchHits(zhihuHits, "【知乎搜索实时命中】"),
   ].join("\n\n");
 
-  const user = `用户角色：${ROLE_LABEL[role]}；对方地区/文化背景：${regionLabel}；双方关系：${relationship}；目标语言：${targetLang}。${hasRegion ? "" : "对方地区未指定：请使用中性的对接人称呼（如「本地对接人 / Local Counterpart」），不要假设具体国家、人名或口音。"}用户草稿/问题：\n${text}\n\n${searchContext}\n\n请综合上述实时命中事实与用户诉求，输出完整 JSON。`;
+  const user = `用户角色：${ROLE_LABEL[role]}；对方地区/文化背景：${regionLabel}；双方关系：${relationship}；目标语言：${targetLang}。${hasRegion ? "" : "对方地区未指定：请使用中性的对接人称呼（如「本地对接人 / Local Counterpart」），不要假设具体国家、人名或口音。"}${
+    asking
+      ? "这是一条提问/求助：请先用 directAnswer 基于检索事实直接回答，再给出可发送的草稿话术。"
+      : "这是一段待发送的草稿：请直接输出校准话术，directAnswer 留空。"
+  }用户草稿/问题：\n${text}\n\n${searchContext}\n\n请综合上述实时命中事实与用户诉求，输出完整 JSON。`;
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-    };
-    if (needsTimestamp) {
-      headers["X-Request-Timestamp"] = Math.floor(Date.now() / 1000).toString();
-    }
-
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [
+  // 最多尝试两次（自动重试一次），避免一次抖动就退回 mock。
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const content = await enqueueLlm(() =>
+      callChatCompletions(
+        config,
+        [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        temperature: 0.4,
-        response_format: { type: "json_object" },
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      console.error("[synthesize] non-ok", res.status, errBody.slice(0, 300));
-      return null;
-    }
-    const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) {
-      console.error("[synthesize] empty content", JSON.stringify(data).slice(0, 300));
-      return null;
-    }
+        0.4,
+        30_000,
+      ),
+    );
+    if (!content) continue;
 
     const parsed = extractJson(content);
     if (parsed && typeof parsed === "object") {
       return coerceResult(parsed as Partial<CrossBayAnalysisResult>, text, role, regionLabel);
     }
-
-    // 知乎直答偏问答式输出，常返回自然语言而非 JSON。
-    // 保留模型真实研判文本到 zhidaInsight，由前端「知乎直答一手研判」卡片直接渲染，
-    // 而不是丢弃后用 mock 文案顶替。结构字段仍用 mock 兜底以保证不崩。
-    const fallback = buildDynamicMock(text, role, regionLabel);
-    const englishQuote = extractEnglishQuote(content);
-    return {
-      ...fallback,
-      zhidaInsight: content.trim(),
-      calibratedOutput: {
-        ...fallback.calibratedOutput,
-        finalMessage: englishQuote ?? fallback.calibratedOutput.finalMessage,
-      },
-    };
-  } catch (err) {
-    console.error("[synthesize] error", err);
-    return null;
+    // 非 JSON：视为失败（绝不输出原始模型文本），继续重试。
+    console.error(`[synthesize] attempt ${attempt}: non-JSON output`);
   }
+
+  return null;
 }
 
 // Best-effort merge so a partial LLM payload never crashes the UI.
@@ -620,7 +619,7 @@ function coerceResult(
         : fallback.zhihuEcosystemDraft.targetTopicTags,
     },
     citations: raw.citations?.length ? raw.citations : fallback.citations,
-    zhidaInsight: raw.zhidaInsight,
+    directAnswer: typeof raw.directAnswer === "string" ? raw.directAnswer : undefined,
   };
 }
 
@@ -924,20 +923,25 @@ export async function POST(request: NextRequest) {
     zhihuQuery = scenario!.result.searchQueriesUsed.zhihuQuery;
     webQuery = scenario!.result.searchQueriesUsed.webQuery;
   } else {
-    const pp =
-      (await preprocessWithLLM(text, regionContext)) ??
-      preprocessFallback(text, regionContext, role);
-    if (!pp.inScope) {
+    const pp = await preprocessWithLLM(text, regionContext);
+    const fb = preprocessFallback(text, regionContext, role);
+
+    if ((pp?.inScope ?? fb.inScope) === false) {
       return NextResponse.json({
         outOfScope: true,
         guidance:
           "这段内容似乎与跨境/粤港澳大湾区职场沟通无关。CrossBay Copilot 专注跨境与湾区职场、跨文化沟通场景——例如出海催办、深港合规协作、跨境求职面试、跨文化团队管理等。请粘贴一段相关消息或描述一个跨境沟通难题，我会为你做实时检索与预演。",
       });
     }
-    regionZh = pp.regionZh;
-    relationship = pp.relationship;
-    zhihuQuery = pp.zhihuQuery;
-    webQuery = pp.webQuery;
+
+    // 地区永远以「用户填写 > 消息推断 > 通用」为准，不被预处理（快调用）覆盖。
+    regionZh = resolveRegion(regionContext, text);
+    relationship = pp?.relationship ?? fb.relationship;
+
+    // 检索词基于权威地区重建，保证展示地区与实际检索一致。
+    const q = deriveQueries(text, regionZh);
+    zhihuQuery = q.zhihuQuery;
+    webQuery = q.webQuery;
   }
 
   // 始终并行跑实时 zhihu_search + global_search，保证每条引用都有真实 URL / 作者 / 赞数。
@@ -947,14 +951,21 @@ export async function POST(request: NextRequest) {
   ]);
 
   let result: CrossBayAnalysisResult;
-  let source: "preset" | "llm" | "mock";
+  let source: "preset" | "llm";
   if (isExactPreset) {
     result = scenario!.result;
     source = "preset";
   } else {
+    // 模型调用失败（网络/非 JSON）时：不做 mock 兜底，返回诚实失败提示，前端提供重试。
     const llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
-    result = llm ?? buildDynamicMock(text, role, regionZh);
-    source = llm ? "llm" : "mock";
+    if (!llm) {
+      return NextResponse.json({
+        failed: true,
+        message: "实时研判暂时失败，请稍后重试。",
+      });
+    }
+    result = llm;
+    source = "llm";
   }
 
   // 用实时命中替换占位引用（并按位置修正 citationIds），同步写入真实检索词。
@@ -962,7 +973,7 @@ export async function POST(request: NextRequest) {
   result = { ...result, searchQueriesUsed: { zhihuQuery, webQuery }, regionLabel: regionZh };
 
   // 不信任模型自报分值：按摩擦点数量重算现实落差（20 基础 + 20/高危 + 10/中危，上限 95）。
-  if (source === "llm" && !result.zhidaInsight) {
+  if (source === "llm") {
     result = { ...result, realityGapScore: computeRealityGap(result.hiddenFrictions) };
   }
 
