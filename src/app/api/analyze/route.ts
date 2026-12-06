@@ -648,15 +648,13 @@ function isMachineAuthor(author: string): boolean {
   return /\b(gpt|chatgpt|openai|claude|gemini|bard|llm|ai)\b/i.test(author);
 }
 
-// 按赞数、评论数降序排列知乎命中；若存在有赞命中，则隐藏 0 赞的弱命中。
+// 按赞数、评论数降序排列知乎命中（不再丢弃 0 赞命中，留待 mergeAndRankZhihu 统一决定）。
 function rankZhihu(hits: CitationItem[]): CitationItem[] {
-  const sorted = [...hits].sort(
+  return [...hits].sort(
     (a, b) =>
       (b.voteUpCount ?? -1) - (a.voteUpCount ?? -1) ||
       (b.commentCount ?? -1) - (a.commentCount ?? -1),
   );
-  const hasVotes = sorted.some((c) => (c.voteUpCount ?? 0) > 0);
-  return hasVotes ? sorted.filter((c) => (c.voteUpCount ?? 0) > 0) : sorted;
 }
 
 // 抽取消息主题词（中文检索词，用于相关性排序与体验式检索过滤）。
@@ -670,7 +668,8 @@ function zhihuRelevance(hit: CitationItem, words: string[]): number {
   return words.reduce((n, w) => (hay.includes(w.toLowerCase()) ? n + 1 : n), 0);
 }
 
-// 跨多个检索词合并知乎命中：去重后按「主题相关性 → 赞数 → 评论数」重排，并截断到最多 10 条。
+// 跨多个检索词合并知乎命中：去重后按「主题相关性 → 赞数 → 评论数」重排。
+// 目标 4-6 条来源：优先有赞命中；不足 4 条时保留 0 赞命中补齐（最多 6 条）。
 function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): CitationItem[] {
   const seen = new Set<string>();
   const deduped: CitationItem[] = [];
@@ -688,9 +687,10 @@ function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): Citation
       (b.h.commentCount ?? -1) - (a.h.commentCount ?? -1),
   );
   const ranked = scored.map((s) => s.h);
-  const hasVotes = ranked.some((c) => (c.voteUpCount ?? 0) > 0);
-  const filtered = hasVotes ? ranked.filter((c) => (c.voteUpCount ?? 0) > 0) : ranked;
-  return filtered.slice(0, 10);
+  const voted = ranked.filter((c) => (c.voteUpCount ?? 0) > 0);
+  const MIN = 4;
+  const MAX = 6;
+  return (voted.length >= MIN ? voted : ranked).slice(0, MAX);
 }
 
 // 从来源摘要里找出「最能支撑某观点」的一句话（≤60 字窗口，按 2-gram 重叠选窗）。
@@ -732,12 +732,12 @@ function overlapScore(a: string, b: string): number {
 }
 
 // 为每个 keyPoint 补齐来源 id 与一手引言（先认模型给的 id，失效则按相关性匹配）。
-// 引言必须与观点本身有交集；模型若给出一句与观点无关的泛泛口号（slogan），就弃用，
-// 改从摘要里选真正支撑该观点的一句话，找不到则省略 quote（前端显示「经验证不足」）。
-function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult {
-  // 引言是否与观点有 2-gram 交集：没有（是没提到主题的泛泛口号）就不算「能支撑该观点」。
-  const onTopic = (quote: string, pointText: string): boolean =>
-    overlapScore(quote, pointText) > 0;
+// 引言必须提到消息主题词；否则视为与消息无关的泛泛内容（如一句口号），省略 quote（前端显示「经验证不足」）。
+function groundKeyPoints(result: CrossBayAnalysisResult, topicTerms: string[] = []): CrossBayAnalysisResult {
+  // 引言是否提到消息主题词：没提到就不算「能支撑该观点」。
+  const mentionsTopic = (quote: string): boolean =>
+    topicTerms.length === 0 ||
+    topicTerms.some((t) => quote.toLowerCase().includes(t.toLowerCase()));
 
   const attach = (points: GroundedPoint[], pool: CitationItem[]): GroundedPoint[] =>
     points.map((p) => {
@@ -747,8 +747,8 @@ function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult
           : null;
       if (explicit) {
         let quote = p.quote?.trim() ? p.quote.trim().slice(0, 60) : undefined;
-        if (quote && !onTopic(quote, p.text)) quote = undefined;
         quote = quote ?? bestSupportingPassage(explicit.snippet, p.text);
+        if (quote && !mentionsTopic(quote)) quote = undefined;
         return quote
           ? { text: p.text, citationId: explicit.id, quote }
           : { text: p.text, citationId: explicit.id };
@@ -763,7 +763,8 @@ function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult
           best = c;
         }
       }
-      const quote = bestSupportingPassage(best.snippet, p.text);
+      let quote = bestSupportingPassage(best.snippet, p.text);
+      if (quote && !mentionsTopic(quote)) quote = undefined;
       return quote
         ? { text: p.text, citationId: best.id, quote }
         : { text: p.text, citationId: best.id };
@@ -796,7 +797,8 @@ async function fetchZhihu(
   const secret = process.env.ZHIHU_ACCESS_SECRET;
   if (!secret || !query) return [];
   const endpoint = sourceType === "zhihu" ? "zhihu_search" : "global_search";
-  try {
+
+  const attempt = async (): Promise<ZhihuApiResponse | null> => {
     const res = await fetch(
       `${ZHIHU_BASE}/${endpoint}?Query=${encodeURIComponent(query)}&Count=5`,
       { headers: zhihuHeaders(), signal: AbortSignal.timeout(10_000) },
@@ -804,46 +806,58 @@ async function fetchZhihu(
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       console.error(`[zhihu:${endpoint}] status=${res.status} ${body.slice(0, 300)}`);
-      return [];
+      return null;
     }
-    const data = (await res.json()) as ZhihuApiResponse;
-    if (data.Code !== 0 || !data.Data?.Items?.length) {
-      if (data.Code !== 0) {
-        console.error(
-          `[zhihu:${endpoint}] Code=${data.Code} Message=${data.Message ?? ""}`,
-        );
-      }
-      return [];
-    }
-    const raw: CitationItem[] = data.Data.Items.slice(0, 5).map((it, i) => ({
-      id: `${sourceType === "zhihu" ? "ZH" : "WEB"}-${i + 1}`,
-      sourceType,
-      title: it.Title || it.Headline || query,
-      authorOrDomain:
-        it.AuthorName ||
-        it.AuthorSignature ||
-        (sourceType === "zhihu" ? "知乎搜索" : "全网搜索"),
-      authorName: it.AuthorName,
-      voteUpCount: typeof it.VoteUpCount === "number" ? it.VoteUpCount : undefined,
-      commentCount: typeof it.CommentCount === "number" ? it.CommentCount : undefined,
-      authorityLevel: it.AuthorityLevel,
-      snippet: truncate(
-        it.ContentText || it.Headline || "来自知乎开放平台的实时命中。",
-        300,
-      ),
-      url:
-        it.Url ||
-        `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(query)}`,
-    }));
+    return (await res.json()) as ZhihuApiResponse;
+  };
 
-    if (sourceType === "zhihu") {
-      return rankZhihu(raw);
+  let data: ZhihuApiResponse | null;
+  try {
+    data = await attempt();
+    // Code 30001 = 限流：稍等后重试一次，而非直接丢弃本次检索。
+    if (data && data.Code === 30001) {
+      await sleep(1500);
+      data = await attempt();
     }
-    // 全网命中：过滤机器生成的作者（如 "by GPT-4o Mini"）。
-    return raw.filter((c) => !isMachineAuthor(c.authorName ?? c.authorOrDomain));
   } catch {
     return [];
   }
+
+  if (!data || data.Code !== 0 || !data.Data?.Items?.length) {
+    if (data && data.Code !== 0) {
+      console.error(
+        `[zhihu:${endpoint}] Code=${data.Code} Message=${data.Message ?? ""}`,
+      );
+    }
+    return [];
+  }
+
+  const raw: CitationItem[] = data.Data.Items.slice(0, 5).map((it, i) => ({
+    id: `${sourceType === "zhihu" ? "ZH" : "WEB"}-${i + 1}`,
+    sourceType,
+    title: it.Title || it.Headline || query,
+    authorOrDomain:
+      it.AuthorName ||
+      it.AuthorSignature ||
+      (sourceType === "zhihu" ? "知乎搜索" : "全网搜索"),
+    authorName: it.AuthorName,
+    voteUpCount: typeof it.VoteUpCount === "number" ? it.VoteUpCount : undefined,
+    commentCount: typeof it.CommentCount === "number" ? it.CommentCount : undefined,
+    authorityLevel: it.AuthorityLevel,
+    snippet: truncate(
+      it.ContentText || it.Headline || "来自知乎开放平台的实时命中。",
+      300,
+    ),
+    url:
+      it.Url ||
+      `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(query)}`,
+  }));
+
+  if (sourceType === "zhihu") {
+    return rankZhihu(raw);
+  }
+  // 全网命中：过滤机器生成的作者（如 "by GPT-4o Mini"）。
+  return raw.filter((c) => !isMachineAuthor(c.authorName ?? c.authorOrDomain));
 }
 
 async function zhihuSearch(query: string): Promise<CitationItem[]> {
@@ -1070,7 +1084,11 @@ export async function POST(request: NextRequest) {
 
   // 用实时命中替换占位引用（并按位置修正 citationIds），同步写入真实检索词。
   result = mergeLiveCitations(result, webHits, zhihuHits);
-  result = groundKeyPoints(result);
+  const kw = extractKeywords(text);
+  result = groundKeyPoints(result, [
+    ...kw.zh.split(/\s+/),
+    ...kw.en.split(/\s+/),
+  ].filter(Boolean));
   result = { ...result, searchQueriesUsed: { zhihuQuery, webQuery }, regionLabel: regionZh };
 
   // 不信任模型自报分值：按摩擦点数量重算现实落差（20 基础 + 20/高危 + 10/中危，上限 95）。

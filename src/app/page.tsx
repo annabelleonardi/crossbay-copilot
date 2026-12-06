@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   AlertTriangle,
@@ -125,8 +125,16 @@ export default function Home() {
   const [progressStep, setProgressStep] = useState(0);
   const [queryOpen, setQueryOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const resultRef = useRef<HTMLDivElement | null>(null);
 
-  // 分析进行中时，每 ~3.5s 推进一步的多步进度指示器。
+  // 结果返回后，滚动到结果面板，让答案成为第一眼看到的内容。
+  useEffect(() => {
+    if (result && !loading) {
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [result, loading]);
+
+  // 分析进行中时，每 ~2.6s 推进一步的多步进度指示器。
   useEffect(() => {
     if (!loading) {
       setProgressStep(0);
@@ -491,7 +499,7 @@ export default function Home() {
 
         {/* Diagnostic Dashboard */}
         {result && !loading ? (
-          <div className="mt-6 space-y-6">
+          <div ref={resultRef} className="mt-6 scroll-mt-20 space-y-6">
             {/* Data source badge */}
             {hasLiveResult ? (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs text-emerald-800">
