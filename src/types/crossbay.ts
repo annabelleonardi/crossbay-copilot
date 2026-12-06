@@ -37,6 +37,15 @@ export interface ZhihuEcosystemDraft {
   targetTopicTags: string[];
 }
 
+export interface RecipientSimulation {
+  personaName: string;
+  personaRole: string;
+  surfaceReply: string;
+  hiddenSubtext: string;
+  alignmentStatus: "polite_resistance" | "cautious_openness" | "genuine_alignment";
+  nextStepTip: string;
+}
+
 export interface CrossBayAnalysisResult {
   searchQueriesUsed: {
     zhihuQuery: string;
@@ -61,18 +70,13 @@ export interface CrossBayAnalysisResult {
     diffHighlights: DiffHighlight[];
     actionChecklist: string[];
   };
-  recipientSimulation: {
-    personaName: string;
-    personaRole: string;
-    surfaceReply: string;
-    hiddenSubtext: string;
-    alignmentStatus: "polite_resistance" | "cautious_openness" | "genuine_alignment";
-    nextStepTip: string;
-  };
-  zhihuEcosystemDraft: ZhihuEcosystemDraft;
+  recipientSimulation?: RecipientSimulation;
+  zhihuEcosystemDraft?: ZhihuEcosystemDraft;
   citations: CitationItem[];
   zhidaInsight?: string;
   regionLabel?: string;
   // 当用户输入是「提问/求助」而非草稿时，先给出的、基于检索事实的直接回答。
   directAnswer?: string;
+  // 输入是否为「提问/求助」（而非待发送草稿），用于前端区分展示。
+  asking?: boolean;
 }

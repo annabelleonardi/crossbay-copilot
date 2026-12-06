@@ -25,23 +25,18 @@ import type {
   CitationItem,
   CrossBayAnalysisResult,
   DirectionType,
+  RecipientSimulation,
   RoleType,
 } from "@/types/crossbay";
 import { seedScenarios, type SeedScenario } from "@/lib/seedData";
 
-const STATUS_LABEL: Record<
-  CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"],
-  string
-> = {
+const STATUS_LABEL: Record<RecipientSimulation["alignmentStatus"], string> = {
   polite_resistance: "礼貌防御",
   cautious_openness: "谨慎开放",
   genuine_alignment: "真诚对齐",
 };
 
-const STATUS_STYLE: Record<
-  CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"],
-  string
-> = {
+const STATUS_STYLE: Record<RecipientSimulation["alignmentStatus"], string> = {
   polite_resistance: "border-amber-200 bg-amber-50 text-amber-700",
   cautious_openness: "border-indigo-200 bg-indigo-50 text-indigo-700",
   genuine_alignment: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -226,7 +221,7 @@ export default function Home() {
   }
 
   async function copyEcosystem() {
-    if (!result) return;
+    if (!result?.zhihuEcosystemDraft) return;
     const d = result.zhihuEcosystemDraft;
     const content = `${d.suggestedTitle}\n\n${d.bodyDraft}\n\n${d.targetTopicTags
       .map((t) => `#${t}`)
@@ -255,7 +250,9 @@ export default function Home() {
           originalDraft: text,
           direction,
           role,
-          counterpartPersona: `${result.recipientSimulation.personaName} · ${result.recipientSimulation.personaRole}`,
+          counterpartPersona: result.recipientSimulation
+            ? `${result.recipientSimulation.personaName} · ${result.recipientSimulation.personaRole}`
+            : "本地对接人",
           regionContext: region,
         }),
       });
@@ -282,6 +279,17 @@ export default function Home() {
   const activeCitation = activeCitationId
     ? citations.find((c) => c.id === activeCitationId) ?? null
     : null;
+
+  // 各区块是否真实存在内容（模型未产出的区块一律隐藏，不用 mock/模板顶替）。
+  const sim = result?.recipientSimulation;
+  const ecoDraft = result?.zhihuEcosystemDraft;
+  const asking = !!result?.asking;
+  const hasGap = !!result?.gapSummary?.trim();
+  const hasDiff = !asking && (result?.calibratedOutput?.diffHighlights?.length ?? 0) > 0;
+  const hasChecklist = (result?.calibratedOutput?.actionChecklist?.length ?? 0) > 0;
+  const hasOfficial = !!result?.officialGlobalView?.summary?.trim();
+  const hasZhihu = !!result?.zhihuLivedReality?.summary?.trim();
+  const hasFrictions = (result?.hiddenFrictions?.length ?? 0) > 0;
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
@@ -504,7 +512,7 @@ export default function Home() {
             <section className="rounded-2xl border-2 border-indigo-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 icon={<ClipboardCopy className="h-4 w-4" />}
-                title="校准后可直接发送的话术"
+                title={asking ? "可以这样告诉对方" : "校准后可直接发送的话术"}
                 subtitle={`目标语言：${result.calibratedOutput.targetLanguageLabel}`}
               />
               <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
@@ -530,56 +538,60 @@ export default function Home() {
                 </p>
               </div>
 
-              <div className="mt-4 space-y-2.5">
-                {result.calibratedOutput.diffHighlights.map((d, i) => (
-                  <div
-                    key={i}
-                    className="rounded-xl border border-zinc-200 bg-white p-4"
-                  >
-                    <div className="flex items-start gap-2 text-sm">
-                      <span className="shrink-0 text-zinc-400">
-                        {d.isExample ? "常见直译说法（示意）" : "原句"}
-                      </span>
-                      <span
-                        className={`rounded-md px-2 py-0.5 ${
-                          d.isExample
-                            ? "bg-amber-50 text-amber-700"
-                            : "bg-red-50 text-red-700 line-through decoration-red-300"
-                        }`}
-                      >
-                        {d.originalPhrase}
-                      </span>
+              {hasDiff ? (
+                <div className="mt-4 space-y-2.5">
+                  {result.calibratedOutput.diffHighlights.map((d, i) => (
+                    <div
+                      key={i}
+                      className="rounded-xl border border-zinc-200 bg-white p-4"
+                    >
+                      <div className="flex items-start gap-2 text-sm">
+                        <span className="shrink-0 text-zinc-400">
+                          {d.isExample ? "常见直译说法（示意）" : "原句"}
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 ${
+                            d.isExample
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-red-50 text-red-700 line-through decoration-red-300"
+                          }`}
+                        >
+                          {d.originalPhrase}
+                        </span>
+                      </div>
+                      <div className="my-2 flex items-center gap-2 text-zinc-300">
+                        <ArrowRight className="h-4 w-4" />
+                      </div>
+                      <div className="flex items-start gap-2 text-sm">
+                        <span className="shrink-0 text-zinc-400">校准</span>
+                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                          {d.calibratedPhrase}
+                        </span>
+                      </div>
+                      <div className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-indigo-50/60 px-3 py-2 text-xs text-indigo-700">
+                        <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{d.culturalReason}</span>
+                      </div>
                     </div>
-                    <div className="my-2 flex items-center gap-2 text-zinc-300">
-                      <ArrowRight className="h-4 w-4" />
-                    </div>
-                    <div className="flex items-start gap-2 text-sm">
-                      <span className="shrink-0 text-zinc-400">校准</span>
-                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800">
-                        {d.calibratedPhrase}
-                      </span>
-                    </div>
-                    <div className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-indigo-50/60 px-3 py-2 text-xs text-indigo-700">
-                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>{d.culturalReason}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-4">
-                <div className="mb-2 text-xs font-medium text-zinc-500">行动清单</div>
-                <ul className="space-y-1.5">
-                  {result.calibratedOutput.actionChecklist.map((item, i) => (
-                    <li key={i} className="flex items-start gap-2 text-sm text-zinc-700">
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                        <Check className="h-3 w-3" />
-                      </span>
-                      {item}
-                    </li>
                   ))}
-                </ul>
-              </div>
+                </div>
+              ) : null}
+
+              {hasChecklist ? (
+                <div className="mt-4">
+                  <div className="mb-2 text-xs font-medium text-zinc-500">行动清单</div>
+                  <ul className="space-y-1.5">
+                    {result.calibratedOutput.actionChecklist.map((item, i) => (
+                      <li key={i} className="flex items-start gap-2 text-sm text-zinc-700">
+                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                          <Check className="h-3 w-3" />
+                        </span>
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </section>
 
             {/* Zhida prose insight */}
@@ -597,55 +609,55 @@ export default function Home() {
             ) : null}
 
             {/* Subtext (Receiver Simulation) */}
-            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-              <SectionTitle
-                icon={<MessageSquare className="h-4 w-4" />}
-                title="对方真实反应与潜台词预演"
-                subtitle="Receiver Simulation — 表面回复 vs 真实潜台词"
-              />
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-zinc-900">
-                    {result.recipientSimulation.personaName}
-                  </span>
-                  <span className="text-xs text-zinc-500">
-                    {result.recipientSimulation.personaRole}
-                  </span>
-                </div>
-                <span
-                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                    STATUS_STYLE[result.recipientSimulation.alignmentStatus]
-                  }`}
-                >
-                  {STATUS_LABEL[result.recipientSimulation.alignmentStatus]}
-                </span>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-                  <div className="mb-2 text-[11px] font-medium text-zinc-500">
-                    表面回复 (Surface Reply)
+            {sim ? (
+              <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+                <SectionTitle
+                  icon={<MessageSquare className="h-4 w-4" />}
+                  title="对方真实反应与潜台词预演"
+                  subtitle="Receiver Simulation — 表面回复 vs 真实潜台词"
+                />
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-zinc-900">
+                      {sim.personaName}
+                    </span>
+                    <span className="text-xs text-zinc-500">{sim.personaRole}</span>
                   </div>
-                  <p className="text-sm leading-relaxed text-zinc-800">
-                    {result.recipientSimulation.surfaceReply}
-                  </p>
+                  <span
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                      STATUS_STYLE[sim.alignmentStatus]
+                    }`}
+                  >
+                    {STATUS_LABEL[sim.alignmentStatus]}
+                  </span>
                 </div>
-                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
-                  <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    真实潜台词解码 (Hidden Subtext)
-                  </div>
-                  <p className="text-sm leading-relaxed text-zinc-700">
-                    {result.recipientSimulation.hiddenSubtext}
-                  </p>
-                </div>
-              </div>
 
-              <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 text-sm text-indigo-800">
-                <span className="font-medium">下一步建议：</span>
-                {result.recipientSimulation.nextStepTip}
-              </div>
-            </section>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="mb-2 text-[11px] font-medium text-zinc-500">
+                      表面回复 (Surface Reply)
+                    </div>
+                    <p className="text-sm leading-relaxed text-zinc-800">
+                      {sim.surfaceReply}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      真实潜台词解码 (Hidden Subtext)
+                    </div>
+                    <p className="text-sm leading-relaxed text-zinc-700">
+                      {sim.hiddenSubtext}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 text-sm text-indigo-800">
+                  <span className="font-medium">下一步建议：</span>
+                  {sim.nextStepTip}
+                </div>
+              </section>
+            ) : null}
 
             {/* Bottom tabbed card: follow-up simulator + ecosystem draft */}
             <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
@@ -662,21 +674,61 @@ export default function Home() {
                   <MessageSquare className="h-3.5 w-3.5" />
                   模拟对方追问 (Live AI Subtext Simulator)
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("ecosystem")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeTab === "ecosystem"
-                      ? "border-indigo-600 bg-indigo-600 text-white"
-                      : "border-zinc-200 bg-white text-zinc-600 hover:border-indigo-200 hover:bg-indigo-50/50"
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  沉淀到知乎社区
-                </button>
+                {ecoDraft ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("ecosystem")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      activeTab === "ecosystem"
+                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:border-indigo-200 hover:bg-indigo-50/50"
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    沉淀到知乎社区
+                  </button>
+                ) : null}
               </div>
 
-              {activeTab === "followup" ? (
+              {activeTab === "ecosystem" && ecoDraft ? (
+                <div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                    <div className="mb-2 flex items-center gap-2">
+                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        {ecoDraft.postType === "question" ? "知乎提问" : "踩坑复盘 Pin"}
+                      </span>
+                      <span className="text-sm font-semibold text-zinc-900">
+                        {ecoDraft.suggestedTitle}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
+                      {ecoDraft.bodyDraft}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {ecoDraft.targetTopicTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] text-zinc-500"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={copyEcosystem}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
+                  >
+                    {ecoCopied ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <ClipboardCopy className="h-4 w-4" />
+                    )}
+                    {ecoCopied ? "已复制，正在前往知乎…" : "复制内容并前往知乎发布"}
+                  </button>
+                </div>
+              ) : (
                 <div>
                   <p className="mb-2 text-xs text-zinc-500">
                     发送一句追问，看看能否把对方状态从「礼貌防御」推向「真诚对齐」
@@ -712,63 +764,11 @@ export default function Home() {
                     </div>
                   ) : null}
                 </div>
-              ) : (
-                <div>
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-                    <div className="mb-2 flex items-center gap-2">
-                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                        {result.zhihuEcosystemDraft.postType === "question"
-                          ? "知乎提问"
-                          : "踩坑复盘 Pin"}
-                      </span>
-                      <span className="text-sm font-semibold text-zinc-900">
-                        {result.zhihuEcosystemDraft.suggestedTitle}
-                      </span>
-                    </div>
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">
-                      {result.zhihuEcosystemDraft.bodyDraft}
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {result.zhihuEcosystemDraft.targetTopicTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] text-zinc-500"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={copyEcosystem}
-                    className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
-                  >
-                    {ecoCopied ? (
-                      <Check className="h-4 w-4" />
-                    ) : (
-                      <ClipboardCopy className="h-4 w-4" />
-                    )}
-                    {ecoCopied ? "已复制，正在前往知乎…" : "复制内容并前往知乎发布"}
-                  </button>
-                </div>
               )}
             </section>
 
-            {/* Reality Gap Meter（mock / 直答未返回分数时，隐藏 0/100 改用通用对齐模式） */}
-            {source === "mock" || result.realityGapScore === 0 ? (
-              <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-5">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 shrink-0 text-violet-500" />
-                  <span className="text-sm font-semibold tracking-tight text-violet-800">
-                    知乎直答一手研判（通用对齐模式）
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-violet-600">
-                  本次未取得量化落差分数，已切换到通用对齐研判，不显示 0 / 100 的误导性评分。
-                </p>
-              </section>
-            ) : (
+            {/* Reality Gap Meter（仅当模型产出了 gapSummary 时展示） */}
+            {hasGap ? (
               <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2">
@@ -850,146 +850,154 @@ export default function Home() {
                   </div>
                 ) : null}
               </section>
-            )}
+            ) : null}
 
             {/* Dual-Lens Split Cards */}
-            <section className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5">
-                <SectionTitle
-                  icon={<Globe className="h-4 w-4" />}
-                  title="官方规则与本地规范"
-                  subtitle="全网搜索 · Global/Local"
-                />
-                <p className="mb-3 text-sm leading-relaxed text-zinc-700">
-                  {result.officialGlobalView.summary}
-                </p>
-                <ul className="mb-4 space-y-1.5">
-                  {result.officialGlobalView.keyPoints.map((p, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-zinc-600">
-                      <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
-                      {p}
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap gap-1.5">
-                  {result.officialGlobalView.citationIds.map((id) => (
-                    <CitationBadge key={id} id={id} onOpen={openCitation} />
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5">
-                <SectionTitle
-                  icon={<MessageSquare className="h-4 w-4" />}
-                  title="知乎社区一手踩坑现实"
-                  subtitle="知乎搜索 · Lived Reality"
-                />
-                <p className="mb-3 text-sm leading-relaxed text-zinc-700">
-                  {result.zhihuLivedReality.summary}
-                </p>
-                <ul className="mb-4 space-y-1.5">
-                  {result.zhihuLivedReality.keyPoints.map((p, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-zinc-600">
-                      <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                      {p}
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap gap-1.5">
-                  {result.zhihuLivedReality.citationIds.map((id) => (
-                    <CitationBadge key={id} id={id} onOpen={openCitation} />
-                  ))}
-                </div>
-
-                {citations.filter((c) => c.sourceType === "zhihu").slice(0, 2).length > 0 ? (
-                  <div className="mt-4 space-y-2">
-                    <div className="text-[11px] font-medium text-emerald-700">
-                      知乎一手证据 · 直接阅读
-                    </div>
-                    {citations
-                      .filter((c) => c.sourceType === "zhihu")
-                      .slice(0, 2)
-                      .map((c) => (
-                        <a
-                          key={c.id}
-                          href={c.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block rounded-lg border border-emerald-200 bg-white p-3 transition-colors hover:border-emerald-300"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-[13px] font-semibold leading-snug text-zinc-800">
-                              {c.title}
-                            </span>
-                            <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-emerald-600">
-                            <span>{c.authorName || c.authorOrDomain}</span>
-                            {typeof c.voteUpCount === "number" ? (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                <ThumbsUp className="h-3 w-3" />
-                                {c.voteUpCount}
-                              </span>
-                            ) : null}
-                            {typeof c.commentCount === "number" ? (
-                              <span className="text-emerald-500">
-                                {c.commentCount} 评论
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="mt-1.5 text-xs leading-relaxed text-zinc-600">
-                            {c.snippet}
-                          </p>
-                        </a>
-                      ))}
-                  </div>
-                ) : null}
-              </div>
-            </section>
-
-            {/* Hidden Friction Alerts */}
-            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-              <SectionTitle
-                icon={<ShieldCheck className="h-4 w-4" />}
-                title="隐藏摩擦点预警 (Hidden Frictions)"
-                subtitle="容易被官方指南忽略、但实操里最容易翻车的隐性雷区"
-              />
-              <div className="grid gap-3 md:grid-cols-3">
-                {result.hiddenFrictions.map((f, i) => (
-                  <div
-                    key={i}
-                    className={`rounded-xl border p-4 ${
-                      f.severity === "high"
-                        ? "border-amber-200 bg-amber-50/50"
-                        : "border-zinc-200 bg-zinc-50"
-                    }`}
-                  >
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-zinc-900">
-                        {f.title}
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                          f.severity === "high"
-                            ? "border-amber-200 bg-amber-100 text-amber-700"
-                            : "border-zinc-200 bg-white text-zinc-500"
-                        }`}
-                      >
-                        {f.severity === "high" ? "高风险" : "中风险"}
-                      </span>
-                    </div>
-                    <p className="mb-3 text-xs leading-relaxed text-zinc-600">
-                      {f.explanation}
+            {(hasOfficial || hasZhihu) ? (
+              <section className="grid gap-4 lg:grid-cols-2">
+                {hasOfficial ? (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5">
+                    <SectionTitle
+                      icon={<Globe className="h-4 w-4" />}
+                      title="官方规则与本地规范"
+                      subtitle="全网搜索 · Global/Local"
+                    />
+                    <p className="mb-3 text-sm leading-relaxed text-zinc-700">
+                      {result.officialGlobalView.summary}
                     </p>
+                    <ul className="mb-4 space-y-1.5">
+                      {result.officialGlobalView.keyPoints.map((p, i) => (
+                        <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
+                          {p}
+                        </li>
+                      ))}
+                    </ul>
                     <div className="flex flex-wrap gap-1.5">
-                      {f.citationIds.map((id) => (
+                      {result.officialGlobalView.citationIds.map((id) => (
                         <CitationBadge key={id} id={id} onOpen={openCitation} />
                       ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            </section>
+                ) : null}
+
+                {hasZhihu ? (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5">
+                    <SectionTitle
+                      icon={<MessageSquare className="h-4 w-4" />}
+                      title="知乎社区一手踩坑现实"
+                      subtitle="知乎搜索 · Lived Reality"
+                    />
+                    <p className="mb-3 text-sm leading-relaxed text-zinc-700">
+                      {result.zhihuLivedReality.summary}
+                    </p>
+                    <ul className="mb-4 space-y-1.5">
+                      {result.zhihuLivedReality.keyPoints.map((p, i) => (
+                        <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                          {p}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="flex flex-wrap gap-1.5">
+                      {result.zhihuLivedReality.citationIds.map((id) => (
+                        <CitationBadge key={id} id={id} onOpen={openCitation} />
+                      ))}
+                    </div>
+
+                    {citations.filter((c) => c.sourceType === "zhihu").slice(0, 2).length > 0 ? (
+                      <div className="mt-4 space-y-2">
+                        <div className="text-[11px] font-medium text-emerald-700">
+                          知乎一手证据 · 直接阅读
+                        </div>
+                        {citations
+                          .filter((c) => c.sourceType === "zhihu")
+                          .slice(0, 2)
+                          .map((c) => (
+                            <a
+                              key={c.id}
+                              href={c.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block rounded-lg border border-emerald-200 bg-white p-3 transition-colors hover:border-emerald-300"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-[13px] font-semibold leading-snug text-zinc-800">
+                                  {c.title}
+                                </span>
+                                <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-emerald-600">
+                                <span>{c.authorName || c.authorOrDomain}</span>
+                                {typeof c.voteUpCount === "number" ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    <ThumbsUp className="h-3 w-3" />
+                                    {c.voteUpCount}
+                                  </span>
+                                ) : null}
+                                {typeof c.commentCount === "number" ? (
+                                  <span className="text-emerald-500">
+                                    {c.commentCount} 评论
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1.5 text-xs leading-relaxed text-zinc-600">
+                                {c.snippet}
+                              </p>
+                            </a>
+                          ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {/* Hidden Friction Alerts */}
+            {hasFrictions ? (
+              <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+                <SectionTitle
+                  icon={<ShieldCheck className="h-4 w-4" />}
+                  title="隐藏摩擦点预警 (Hidden Frictions)"
+                  subtitle="容易被官方指南忽略、但实操里最容易翻车的隐性雷区"
+                />
+                <div className="grid gap-3 md:grid-cols-3">
+                  {result.hiddenFrictions.map((f, i) => (
+                    <div
+                      key={i}
+                      className={`rounded-xl border p-4 ${
+                        f.severity === "high"
+                          ? "border-amber-200 bg-amber-50/50"
+                          : "border-zinc-200 bg-zinc-50"
+                      }`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-zinc-900">
+                          {f.title}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            f.severity === "high"
+                              ? "border-amber-200 bg-amber-100 text-amber-700"
+                              : "border-zinc-200 bg-white text-zinc-500"
+                          }`}
+                        >
+                          {f.severity === "high" ? "高风险" : "中风险"}
+                        </span>
+                      </div>
+                      <p className="mb-3 text-xs leading-relaxed text-zinc-600">
+                        {f.explanation}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {f.citationIds.map((id) => (
+                          <CitationBadge key={id} id={id} onOpen={openCitation} />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </div>
         ) : null}
 

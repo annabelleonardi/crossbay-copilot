@@ -544,7 +544,7 @@ async function synthesizeWithLLM(
 
     const parsed = extractJson(content);
     if (parsed && typeof parsed === "object") {
-      return coerceResult(parsed as Partial<CrossBayAnalysisResult>, text, role, regionLabel);
+      return coerceResult(parsed as Partial<CrossBayAnalysisResult>, asking);
     }
     // 非 JSON：视为失败（绝不输出原始模型文本），继续重试。
     console.error(`[synthesize] attempt ${attempt}: non-JSON output`);
@@ -553,76 +553,75 @@ async function synthesizeWithLLM(
   return null;
 }
 
-// Best-effort merge so a partial LLM payload never crashes the UI.
+// 只保留模型真实产出的字段；未产出的字段用空值占位，由前端「隐藏空区块」。
+// 绝不用 mock/模板文案填充真实（llm）结果。
+const ALIGNMENTS = ["polite_resistance", "cautious_openness", "genuine_alignment"] as const;
+
 function coerceResult(
   raw: Partial<CrossBayAnalysisResult>,
-  text: string,
-  role: RoleType,
-  regionZh: string,
+  asking: boolean,
 ): CrossBayAnalysisResult {
-  const fallback = buildDynamicMock(text, role, regionZh);
+  const s = (v: unknown): string => (typeof v === "string" ? v : "");
+  const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+  const sim = raw.recipientSimulation;
+  const hasSim =
+    !!sim &&
+    (s(sim.surfaceReply) !== "" || s(sim.hiddenSubtext) !== "" || s(sim.personaName) !== "");
+
+  const eco = raw.zhihuEcosystemDraft;
+  const hasEco = !!eco && (s(eco.suggestedTitle) !== "" || s(eco.bodyDraft) !== "");
+
   return {
-    searchQueriesUsed: raw.searchQueriesUsed ?? fallback.searchQueriesUsed,
+    searchQueriesUsed: {
+      zhihuQuery: s(raw.searchQueriesUsed?.zhihuQuery),
+      webQuery: s(raw.searchQueriesUsed?.webQuery),
+    },
     realityGapScore:
       typeof raw.realityGapScore === "number"
         ? Math.max(0, Math.min(100, Math.round(raw.realityGapScore)))
-        : fallback.realityGapScore,
-    gapSummary: raw.gapSummary ?? fallback.gapSummary,
+        : 0,
+    gapSummary: s(raw.gapSummary),
     officialGlobalView: {
-      summary: raw.officialGlobalView?.summary ?? fallback.officialGlobalView.summary,
-      keyPoints: raw.officialGlobalView?.keyPoints ?? fallback.officialGlobalView.keyPoints,
-      citationIds: raw.officialGlobalView?.citationIds ?? fallback.officialGlobalView.citationIds,
+      summary: s(raw.officialGlobalView?.summary),
+      keyPoints: arr(raw.officialGlobalView?.keyPoints),
+      citationIds: arr(raw.officialGlobalView?.citationIds),
     },
     zhihuLivedReality: {
-      summary: raw.zhihuLivedReality?.summary ?? fallback.zhihuLivedReality.summary,
-      keyPoints: raw.zhihuLivedReality?.keyPoints ?? fallback.zhihuLivedReality.keyPoints,
-      citationIds: raw.zhihuLivedReality?.citationIds ?? fallback.zhihuLivedReality.citationIds,
+      summary: s(raw.zhihuLivedReality?.summary),
+      keyPoints: arr(raw.zhihuLivedReality?.keyPoints),
+      citationIds: arr(raw.zhihuLivedReality?.citationIds),
     },
-    hiddenFrictions: raw.hiddenFrictions?.length
-      ? raw.hiddenFrictions
-      : fallback.hiddenFrictions,
+    hiddenFrictions: arr(raw.hiddenFrictions),
     calibratedOutput: {
-      targetLanguageLabel:
-        raw.calibratedOutput?.targetLanguageLabel ??
-        fallback.calibratedOutput.targetLanguageLabel,
-      finalMessage:
-        raw.calibratedOutput?.finalMessage ?? fallback.calibratedOutput.finalMessage,
-      diffHighlights: raw.calibratedOutput?.diffHighlights?.length
-        ? raw.calibratedOutput.diffHighlights
-        : fallback.calibratedOutput.diffHighlights,
-      actionChecklist:
-        raw.calibratedOutput?.actionChecklist ?? fallback.calibratedOutput.actionChecklist,
+      targetLanguageLabel: s(raw.calibratedOutput?.targetLanguageLabel),
+      finalMessage: s(raw.calibratedOutput?.finalMessage),
+      diffHighlights: arr(raw.calibratedOutput?.diffHighlights),
+      actionChecklist: arr(raw.calibratedOutput?.actionChecklist),
     },
-    recipientSimulation: {
-      personaName:
-        raw.recipientSimulation?.personaName ?? fallback.recipientSimulation.personaName,
-      personaRole:
-        raw.recipientSimulation?.personaRole ?? fallback.recipientSimulation.personaRole,
-      surfaceReply:
-        raw.recipientSimulation?.surfaceReply ?? fallback.recipientSimulation.surfaceReply,
-      hiddenSubtext:
-        raw.recipientSimulation?.hiddenSubtext ?? fallback.recipientSimulation.hiddenSubtext,
-      alignmentStatus:
-        raw.recipientSimulation?.alignmentStatus ?? fallback.recipientSimulation.alignmentStatus,
-      nextStepTip:
-        raw.recipientSimulation?.nextStepTip ?? fallback.recipientSimulation.nextStepTip,
-    },
-    zhihuEcosystemDraft: {
-      postType:
-        raw.zhihuEcosystemDraft?.postType === "experience_pin"
-          ? "experience_pin"
-          : "question",
-      suggestedTitle:
-        raw.zhihuEcosystemDraft?.suggestedTitle ||
-        fallback.zhihuEcosystemDraft.suggestedTitle,
-      bodyDraft:
-        raw.zhihuEcosystemDraft?.bodyDraft || fallback.zhihuEcosystemDraft.bodyDraft,
-      targetTopicTags: raw.zhihuEcosystemDraft?.targetTopicTags?.length
-        ? raw.zhihuEcosystemDraft.targetTopicTags
-        : fallback.zhihuEcosystemDraft.targetTopicTags,
-    },
-    citations: raw.citations?.length ? raw.citations : fallback.citations,
-    directAnswer: typeof raw.directAnswer === "string" ? raw.directAnswer : undefined,
+    recipientSimulation: hasSim
+      ? {
+          personaName: s(sim!.personaName),
+          personaRole: s(sim!.personaRole),
+          surfaceReply: s(sim!.surfaceReply),
+          hiddenSubtext: s(sim!.hiddenSubtext),
+          alignmentStatus: (ALIGNMENTS as readonly string[]).includes(sim!.alignmentStatus)
+            ? sim!.alignmentStatus
+            : "polite_resistance",
+          nextStepTip: s(sim!.nextStepTip),
+        }
+      : undefined,
+    zhihuEcosystemDraft: hasEco
+      ? {
+          postType: eco!.postType === "experience_pin" ? "experience_pin" : "question",
+          suggestedTitle: s(eco!.suggestedTitle),
+          bodyDraft: s(eco!.bodyDraft),
+          targetTopicTags: arr(eco!.targetTopicTags),
+        }
+      : undefined,
+    citations: arr(raw.citations),
+    directAnswer: s(raw.directAnswer) || undefined,
+    asking,
   };
 }
 
@@ -776,101 +775,6 @@ function mergeLiveCitations(
       ...f,
       citationIds: remap(f.citationIds),
     })),
-  };
-}
-
-// --- Smart dynamic mock fallback (never crashes) ---
-
-function buildDynamicMock(
-  text: string,
-  role: RoleType,
-  regionZh: string,
-): CrossBayAnalysisResult {
-  const trimmed = text.trim();
-  const keyword = trimmed.slice(0, 24) || "跨境沟通";
-  const regionDisplay = regionZh === UNSPECIFIED_REGION ? "对方地区" : regionZh;
-  const targetLang =
-    regionZh === UNSPECIFIED_REGION ? "英语（由模型按对方地区判断）" : regionLanguage(regionZh);
-  const { zhihuQuery, webQuery } = deriveQueries(text, regionZh);
-
-  return {
-    searchQueriesUsed: { zhihuQuery, webQuery },
-    realityGapScore: 0,
-    gapSummary: `针对「${keyword}」这一诉求，官方规范与一线实操之间存在明显落差：官方强调流程与得体，实操中更需要先化解面子、潜规则与隐性阻塞，避免把「要求」直接砸向对方。`,
-    officialGlobalView: {
-      summary: `国际商务礼仪资料将${regionDisplay}职场描述为高语境、关系导向，强调得体、层级与和谐，公开施压或纯口头承诺都被视为风险。`,
-      keyPoints: [
-        "重视层级、面子与关系维护",
-        "沟通偏好间接、书面、可追溯",
-        "公开质疑或催办容易损伤信任",
-        "本地规范建议私下、以协助口吻对齐",
-      ],
-      citationIds: [],
-    },
-    zhihuLivedReality: {
-      summary: `知乎一线从业者反复提醒：对方口头「收到/Noted」不等于会执行，真正的阻塞往往拖到死线才暴露，关键是把「要求」转化为「对齐 + 支持」。`,
-      keyPoints: [
-        "「收到」是礼貌信号，不代表交付承诺",
-        "当众施压容易触发消极回避",
-        "真正的 blocker 往往后置暴露",
-        "提前私下对齐可提前化解风险",
-      ],
-      citationIds: [],
-    },
-    hiddenFrictions: [
-      {
-        title: "公开施压触发面子防御",
-        explanation: "当众提出要求会让对方下不来台，进而转入消极回避而非正面沟通。",
-        severity: "high",
-        citationIds: [],
-      },
-      {
-        title: "「收到」与「交付」的落差",
-        explanation: "礼貌应承不等于承诺完成，需要用「一起排查卡点」替代「你什么时候给我」。",
-        severity: "high",
-        citationIds: [],
-      },
-      {
-        title: "风险与阻塞后置",
-        explanation: "缺乏提前对齐会把问题拖到死线才暴露，需预留兜底方案。",
-        severity: "medium",
-        citationIds: [],
-      },
-    ],
-    calibratedOutput: {
-      targetLanguageLabel: targetLang,
-      finalMessage: `Hi [Name], I'd like to align early on this: ${trimmed || "our shared goal"}. Could we have a quick catch-up to walk through any blockers together? If anything needs more time or support on my side, just flag it and we'll sort it out. No pressure — I'm here to help make it work.`,
-      diffHighlights: [
-        {
-          originalPhrase: trimmed.slice(0, 60) || "原始诉求",
-          calibratedPhrase: "Could we have a quick catch-up to walk through any blockers together?",
-          culturalReason: "把命令式要求改为「提前对齐 + 共同排查卡点」，降低防御并诱导暴露真实阻塞。",
-        },
-      ],
-      actionChecklist: [
-        "提前私下 1:1 对齐，而非死线当天催办",
-        "把「催结果」改成「问卡点 + 我能帮什么」",
-        "把风险与阻塞显性化，预留兜底方案",
-        "采用对方习惯的称呼与语言语感",
-      ],
-    },
-    recipientSimulation: {
-      personaName: "Local Counterpart",
-      personaRole: COUNTERPART_ROLE[role],
-      surfaceReply: "Noted, we will do our best to align.",
-      hiddenSubtext:
-        "礼貌应承之下仍有保留：对方担心丢面子或流程风险，真实阻塞尚未说出来。",
-      alignmentStatus: "polite_resistance",
-      nextStepTip:
-        "不要继续追问「能不能完成」，改约 1:1 并开场问「这周最卡你的是什么」，先把阻塞拉出来。",
-    },
-    zhihuEcosystemDraft: {
-      postType: "question",
-      suggestedTitle: `${regionDisplay}职场沟通踩坑求教：${keyword}`,
-      bodyDraft: `刚遇到一个${regionDisplay}跨文化沟通的难题：${trimmed || keyword}。查了官方指南总觉得隔靴搔痒，想请教一线前辈真实是怎么处理的，欢迎分享踩坑经验。`,
-      targetTopicTags: ["跨境协作", regionDisplay, "职场沟通"],
-    },
-    citations: [],
   };
 }
 

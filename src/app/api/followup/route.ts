@@ -3,14 +3,14 @@ import type { NextRequest } from "next/server";
 import type {
   CrossBayAnalysisResult,
   DirectionType,
+  RecipientSimulation,
   RoleType,
 } from "@/types/crossbay";
 import { enqueueLlm } from "@/lib/llmQueue";
 
 export const maxDuration = 60;
 
-type AlignmentStatus = CrossBayAnalysisResult["recipientSimulation"]["alignmentStatus"];
-type RecipientSimulation = CrossBayAnalysisResult["recipientSimulation"];
+type AlignmentStatus = RecipientSimulation["alignmentStatus"];
 
 interface FollowupBody {
   currentResult?: CrossBayAnalysisResult;
