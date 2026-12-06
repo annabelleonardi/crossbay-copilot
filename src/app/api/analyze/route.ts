@@ -950,6 +950,11 @@ function isProgressChase(text: string): boolean {
   );
 }
 
+// 判断是否属于「提反馈/给意见」类消息（用于追加反馈的体验式检索词）。
+function isFeedbackMessage(text: string): boolean {
+  return /反馈|意见|评语|批评|feedback|review|critique/i.test(text);
+}
+
 // 生成体验式知乎检索词；对催进度/死线/提醒类消息追加一条催促进度的高赞检索。
 function experienceZhihuQueries(regionZh: string, text: string): string[] {
   const r = (regionZh === UNSPECIFIED_REGION ? "海外" : regionZh)
@@ -964,6 +969,9 @@ function experienceZhihuQueries(regionZh: string, text: string): string[] {
   ];
   if (isProgressChase(text)) {
     queries.push("如何优雅的用英文催促工作进度");
+  }
+  if (isFeedbackMessage(text)) {
+    queries.push("如何有效地提出反馈 职场");
   }
   return queries;
 }
