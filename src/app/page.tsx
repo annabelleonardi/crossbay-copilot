@@ -115,6 +115,7 @@ export default function Home() {
   const [followupInput, setFollowupInput] = useState("");
   const [followupLoading, setFollowupLoading] = useState(false);
   const [followupError, setFollowupError] = useState<string | null>(null);
+  const [prevAlignment, setPrevAlignment] = useState<RecipientSimulation["alignmentStatus"] | null>(null);
   const [copied, setCopied] = useState(false);
   const [ecoCopied, setEcoCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<"followup" | "ecosystem">("followup");
@@ -236,8 +237,10 @@ export default function Home() {
     window.open("https://www.zhihu.com/creator", "_blank", "noopener,noreferrer");
   }
 
-  async function runFollowup() {
-    if (!result || !followupInput.trim()) return;
+  async function runFollowup(preset?: string) {
+    const msg = (preset ?? followupInput).trim();
+    if (!result || !msg) return;
+    setPrevAlignment(result.recipientSimulation?.alignmentStatus ?? null);
     setFollowupLoading(true);
     setFollowupError(null);
     try {
@@ -246,7 +249,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           currentResult: result,
-          followupMessage: followupInput,
+          followupMessage: msg,
           originalDraft: text,
           direction,
           role,
@@ -258,7 +261,7 @@ export default function Home() {
       });
       if (!res.ok) throw new Error("追问失败，请稍后重试");
       const data = (await res.json()) as {
-        recipientSimulation: CrossBayAnalysisResult["recipientSimulation"];
+        recipientSimulation: NonNullable<CrossBayAnalysisResult["recipientSimulation"]>;
       };
       if (data.recipientSimulation) {
         setResult((prev) =>
@@ -290,6 +293,9 @@ export default function Home() {
   const hasOfficial = !!result?.officialGlobalView?.summary?.trim();
   const hasZhihu = !!result?.zhihuLivedReality?.summary?.trim();
   const hasFrictions = (result?.hiddenFrictions?.length ?? 0) > 0;
+
+  const findCitation = (id: string): CitationItem | undefined =>
+    citations.find((c) => c.id === id);
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
@@ -341,6 +347,20 @@ export default function Home() {
           <p className="mb-4 mt-1 text-sm text-zinc-500">
             粘贴你的草稿，实时检索知乎社区与全网规范，输出可直接发送的校准话术与对方潜台词。
           </p>
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
+            <span className="flex items-center gap-1.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-700">1</span>
+              选一个示例
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-700">2</span>
+              粘贴你的消息
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-700">3</span>
+              试一句追问
+            </span>
+          </div>
           <div className="mb-4">
             <div className="mb-1.5 text-xs font-medium text-zinc-500">
               对方地区 / 文化背景{" "}
@@ -733,6 +753,52 @@ export default function Home() {
                   <p className="mb-2 text-xs text-zinc-500">
                     发送一句追问，看看能否把对方状态从「礼貌防御」推向「真诚对齐」
                   </p>
+                  <div className="mb-3 grid gap-2 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runFollowup("这个时间点真的很关键，希望你们能给出一个明确的时间承诺。")
+                      }
+                      disabled={followupLoading}
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <span className="font-semibold">继续施压</span>
+                      <span className="mt-0.5 block text-[11px] text-amber-600">push harder</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runFollowup("抱歉，可能是我之前催得太紧了，我们先放慢节奏，你告诉我什么节奏更合适。")
+                      }
+                      disabled={followupLoading}
+                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-left text-xs text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50"
+                    >
+                      <span className="font-semibold">道歉并让步</span>
+                      <span className="mt-0.5 block text-[11px] text-zinc-500">apologise & step back</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runFollowup("方便的话，想听听你真实的顾虑是什么？有什么我可以帮你解决的？")
+                      }
+                      disabled={followupLoading}
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <span className="font-semibold">直接问没说出口的顾虑</span>
+                      <span className="mt-0.5 block text-[11px] text-emerald-600">ask what's unsaid</span>
+                    </button>
+                  </div>
+                  {prevAlignment && result.recipientSimulation ? (
+                    <div className="mb-2 flex items-center gap-2 text-xs text-zinc-600">
+                      <span className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-semibold">
+                        {STATUS_LABEL[prevAlignment]}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                        {STATUS_LABEL[result.recipientSimulation.alignmentStatus]}
+                      </span>
+                    </div>
+                  ) : null}
                   <div className="flex gap-2">
                     <input
                       value={followupInput}
@@ -866,12 +932,24 @@ export default function Home() {
                       {result.officialGlobalView.summary}
                     </p>
                     <ul className="mb-4 space-y-1.5">
-                      {result.officialGlobalView.keyPoints.map((p, i) => (
-                        <li key={i} className="flex gap-2 text-sm text-zinc-600">
-                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
-                          {p}
-                        </li>
-                      ))}
+                      {result.officialGlobalView.keyPoints
+                        .filter((p) => p.citationId && findCitation(p.citationId))
+                        .map((p, i) => {
+                          const c = findCitation(p.citationId!)!;
+                          return (
+                            <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
+                              <a
+                                href={c.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline"
+                              >
+                                {p.text}
+                              </a>
+                            </li>
+                          );
+                        })}
                     </ul>
                     <div className="flex flex-wrap gap-1.5">
                       {result.officialGlobalView.citationIds.map((id) => (
@@ -892,12 +970,24 @@ export default function Home() {
                       {result.zhihuLivedReality.summary}
                     </p>
                     <ul className="mb-4 space-y-1.5">
-                      {result.zhihuLivedReality.keyPoints.map((p, i) => (
-                        <li key={i} className="flex gap-2 text-sm text-zinc-600">
-                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                          {p}
-                        </li>
-                      ))}
+                      {result.zhihuLivedReality.keyPoints
+                        .filter((p) => p.citationId && findCitation(p.citationId))
+                        .map((p, i) => {
+                          const c = findCitation(p.citationId!)!;
+                          return (
+                            <li key={i} className="flex gap-2 text-sm text-zinc-600">
+                              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                              <a
+                                href={c.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="hover:underline"
+                              >
+                                {p.text}
+                              </a>
+                            </li>
+                          );
+                        })}
                     </ul>
                     <div className="flex flex-wrap gap-1.5">
                       {result.zhihuLivedReality.citationIds.map((id) => (
@@ -989,9 +1079,24 @@ export default function Home() {
                         {f.explanation}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
-                        {f.citationIds.map((id) => (
-                          <CitationBadge key={id} id={id} onOpen={openCitation} />
-                        ))}
+                        {f.citationIds.map((id) => {
+                          const c = findCitation(id);
+                          if (!c) return null;
+                          return (
+                            <a
+                              key={id}
+                              href={c.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] text-zinc-500 transition-colors hover:border-indigo-300 hover:text-indigo-700"
+                            >
+                              {id} · {c.authorName || c.authorOrDomain}
+                              {typeof c.voteUpCount === "number"
+                                ? ` · 赞 ${c.voteUpCount}`
+                                : ""}
+                            </a>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}

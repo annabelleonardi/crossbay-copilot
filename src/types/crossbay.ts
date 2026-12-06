@@ -15,6 +15,12 @@ export interface CitationItem {
   authorityLevel?: string;
 }
 
+export interface GroundedPoint {
+  text: string;
+  // 支撑该观点的来源 id（ZH-1..ZH-5 / WEB-1..WEB-5）；无来源时省略。
+  citationId?: string;
+}
+
 export interface FrictionPoint {
   title: string;
   explanation: string;
@@ -55,12 +61,12 @@ export interface CrossBayAnalysisResult {
   gapSummary: string;
   officialGlobalView: {
     summary: string;
-    keyPoints: string[];
+    keyPoints: GroundedPoint[];
     citationIds: string[];
   };
   zhihuLivedReality: {
     summary: string;
-    keyPoints: string[];
+    keyPoints: GroundedPoint[];
     citationIds: string[];
   };
   hiddenFrictions: FrictionPoint[];

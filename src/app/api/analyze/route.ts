@@ -4,6 +4,7 @@ import type {
   CitationItem,
   CrossBayAnalysisResult,
   DirectionType,
+  GroundedPoint,
   RoleType,
 } from "@/types/crossbay";
 import { getScenario } from "@/lib/seedData";
@@ -514,7 +515,7 @@ async function synthesizeWithLLM(
   const asking = isQuestion(text);
 
   const system =
-    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), gapSummary, officialGlobalView{summary,keyPoints[],citationIds[]}, zhihuLivedReality{summary,keyPoints[],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；severity 取值仅限 high | medium；postType 取值仅限 question | experience_pin；citationIds 使用 [WEB-1]/[ZH-1] 之类的占位符并同步放入 citations 数组；zhihuEcosystemDraft 要生成一篇真实可发的知乎内容（提问或踩坑复盘 Pin），targetTopicTags 给 3-5 个真实话题标签。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、简洁有用），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
+    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId}],citationIds[]}, zhihuLivedReality{summary,keyPoints[{text,citationId}],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；severity 取值仅限 high | medium；postType 取值仅限 question | experience_pin。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\"}，citationId 必须指向 citations 数组里真实存在的 id（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、简洁有用），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
 
   const searchContext = [
     formatSearchHits(webHits, "【全网搜索实时命中】"),
@@ -557,6 +558,25 @@ async function synthesizeWithLLM(
 // 绝不用 mock/模板文案填充真实（llm）结果。
 const ALIGNMENTS = ["polite_resistance", "cautious_openness", "genuine_alignment"] as const;
 
+// 兼容模型两种 keyPoints 形态：纯字符串数组（无来源，前端会丢弃）或 [{text,citationId}]。
+function coerceKeyPoints(v: unknown): GroundedPoint[] {
+  if (!Array.isArray(v)) return [];
+  const out: GroundedPoint[] = [];
+  for (const p of v) {
+    if (typeof p === "string") {
+      const t = p.trim();
+      if (t) out.push({ text: t });
+    } else if (p && typeof p === "object") {
+      const o = p as Record<string, unknown>;
+      const text = typeof o.text === "string" ? o.text.trim() : "";
+      if (!text) continue;
+      const citationId = typeof o.citationId === "string" ? o.citationId : undefined;
+      out.push(citationId ? { text, citationId } : { text });
+    }
+  }
+  return out;
+}
+
 function coerceResult(
   raw: Partial<CrossBayAnalysisResult>,
   asking: boolean,
@@ -584,12 +604,12 @@ function coerceResult(
     gapSummary: s(raw.gapSummary),
     officialGlobalView: {
       summary: s(raw.officialGlobalView?.summary),
-      keyPoints: arr(raw.officialGlobalView?.keyPoints),
+      keyPoints: coerceKeyPoints(raw.officialGlobalView?.keyPoints),
       citationIds: arr(raw.officialGlobalView?.citationIds),
     },
     zhihuLivedReality: {
       summary: s(raw.zhihuLivedReality?.summary),
-      keyPoints: arr(raw.zhihuLivedReality?.keyPoints),
+      keyPoints: coerceKeyPoints(raw.zhihuLivedReality?.keyPoints),
       citationIds: arr(raw.zhihuLivedReality?.citationIds),
     },
     hiddenFrictions: arr(raw.hiddenFrictions),
@@ -787,6 +807,21 @@ function computeRealityGap(hiddenFrictions: CrossBayAnalysisResult["hiddenFricti
   return Math.min(95, score);
 }
 
+// --- 内存缓存：完全相同的输入 1 小时内直接复用，加速重复/并发测试 ---
+const resultCache = new Map<string, { ts: number; payload: Record<string, unknown> }>();
+const CACHE_TTL_MS = 60 * 60 * 1000;
+
+function cacheKey(
+  text: string,
+  regionContext: string | undefined,
+  role: RoleType,
+  direction: DirectionType,
+): string {
+  return `${direction}|${role}|${(regionContext ?? "").trim().toLowerCase()}|${text
+    .trim()
+    .toLowerCase()}`;
+}
+
 // --- Main handler ---
 
 export async function POST(request: NextRequest) {
@@ -810,6 +845,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  // 缓存：完全相同输入 1 小时内直接复用，加速重复/并发测试。
+  const ck = cacheKey(text, regionContext, role, direction);
+  const cached = resultCache.get(ck);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return NextResponse.json(cached.payload);
+  }
+
   // 仅当文本与预设完全一致时才复用精选结果；否则一律走实时检索 + LLM 合成。
   const scenario = getScenario(presetId);
   const isExactPreset =
@@ -818,20 +860,33 @@ export async function POST(request: NextRequest) {
     direction === scenario.direction &&
     role === scenario.role;
 
-  // 意图解析：地区 + 关系 + 检索词 + 相关性。优先一次快调用，失败回退本地规则。
-  let regionZh: string;
-  let relationship: string;
-  let zhihuQuery: string;
-  let webQuery: string;
+  // 本地规则先推导出地区与检索词（同步、快），用于与「意图解析快调用」并行发起实时检索。
+  const fb = preprocessFallback(text, regionContext, role);
+
+  let regionZh = fb.regionZh;
+  let relationship = fb.relationship;
+  let zhihuQuery = fb.zhihuQuery;
+  let webQuery = fb.webQuery;
+  let webHits: CitationItem[];
+  let zhihuHits: CitationItem[];
 
   if (isExactPreset) {
-    regionZh = resolveRegion(regionContext, text);
     relationship = inferRelationship(text, role);
     zhihuQuery = scenario!.result.searchQueriesUsed.zhihuQuery;
     webQuery = scenario!.result.searchQueriesUsed.webQuery;
+    [webHits, zhihuHits] = await Promise.all([
+      globalSearch(webQuery),
+      zhihuSearch(zhihuQuery),
+    ]);
   } else {
-    const pp = await preprocessWithLLM(text, regionContext);
-    const fb = preprocessFallback(text, regionContext, role);
+    // 并行：意图解析快调用 + zhihu_search + global_search（检索词用本地推导，不串行等快调用）。
+    const [pp, w, z] = await Promise.all([
+      preprocessWithLLM(text, regionContext),
+      globalSearch(fb.webQuery),
+      zhihuSearch(fb.zhihuQuery),
+    ]);
+    webHits = w;
+    zhihuHits = z;
 
     if ((pp?.inScope ?? fb.inScope) === false) {
       return NextResponse.json({
@@ -841,21 +896,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 地区永远以「用户填写 > 消息推断 > 通用」为准，不被预处理（快调用）覆盖。
-    regionZh = resolveRegion(regionContext, text);
+    // 地区永远以「用户填写 > 消息推断 > 通用」为准；关系可由快调用增强。
+    regionZh = fb.regionZh;
     relationship = pp?.relationship ?? fb.relationship;
-
-    // 检索词基于权威地区重建，保证展示地区与实际检索一致。
-    const q = deriveQueries(text, regionZh);
-    zhihuQuery = q.zhihuQuery;
-    webQuery = q.webQuery;
+    zhihuQuery = fb.zhihuQuery;
+    webQuery = fb.webQuery;
   }
-
-  // 始终并行跑实时 zhihu_search + global_search，保证每条引用都有真实 URL / 作者 / 赞数。
-  const [webHits, zhihuHits] = await Promise.all([
-    globalSearch(webQuery),
-    zhihuSearch(zhihuQuery),
-  ]);
 
   let result: CrossBayAnalysisResult;
   let source: "preset" | "llm";
@@ -897,5 +943,7 @@ export async function POST(request: NextRequest) {
   };
 
   await sleep(300);
-  return NextResponse.json({ result, source });
+  const payload = { result, source };
+  resultCache.set(ck, { ts: Date.now(), payload });
+  return NextResponse.json(payload);
 }
