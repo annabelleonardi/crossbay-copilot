@@ -128,6 +128,8 @@ export default function Home() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const shouldScrollOnResult = useRef(false);
+  const reactionRef = useRef<HTMLElement | null>(null);
+  const shouldScrollOnReaction = useRef(false);
 
   // 结果返回后，滚动到结果面板，让答案成为第一眼看到的内容。
   // 仅在「开始排练」主分析完成后滚动；追问更新不会触发回跳。
@@ -137,6 +139,14 @@ export default function Home() {
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [result, loading]);
+
+  // 追问完成后，滚动到「对方会怎么回应」卡片，让用户看到更新的回复/潜台词。
+  useEffect(() => {
+    if (!followupLoading && shouldScrollOnReaction.current) {
+      shouldScrollOnReaction.current = false;
+      reactionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [followupLoading]);
 
   // 分析进行中时，每 ~2.6s 推进一步的多步进度指示器。
   useEffect(() => {
@@ -274,6 +284,7 @@ export default function Home() {
         recipientSimulation: NonNullable<CrossBayAnalysisResult["recipientSimulation"]>;
       };
       if (data.recipientSimulation) {
+        shouldScrollOnReaction.current = true;
         setResult((prev) =>
           prev ? { ...prev, recipientSimulation: data.recipientSimulation } : prev,
         );
@@ -586,7 +597,10 @@ export default function Home() {
 
             {/* (a) 对方会怎么回应 */}
             {sim ? (
-              <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+              <section
+                ref={reactionRef}
+                className="scroll-mt-20 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm"
+              >
                 <SectionTitle
                   icon={<MessageSquare className="h-4 w-4" />}
                   title="对方会怎么回应"
