@@ -127,10 +127,13 @@ export default function Home() {
   const [queryOpen, setQueryOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollOnResult = useRef(false);
 
   // 结果返回后，滚动到结果面板，让答案成为第一眼看到的内容。
+  // 仅在「开始排练」主分析完成后滚动；追问更新不会触发回跳。
   useEffect(() => {
-    if (result && !loading) {
+    if (result && !loading && shouldScrollOnResult.current) {
+      shouldScrollOnResult.current = false;
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [result, loading]);
@@ -169,6 +172,7 @@ export default function Home() {
     rc = region,
   ) {
     setLoading(true);
+    shouldScrollOnResult.current = true;
     setError(null);
     setOutOfScope(null);
     setRetryState(null);
