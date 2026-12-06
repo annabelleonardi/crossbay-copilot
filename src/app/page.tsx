@@ -123,6 +123,7 @@ export default function Home() {
   const [source, setSource] = useState<"preset" | "llm" | "mock" | null>(null);
   const [hasLiveResult, setHasLiveResult] = useState(false);
   const [progressStep, setProgressStep] = useState(0);
+  const [followupStep, setFollowupStep] = useState(0);
   const [queryOpen, setQueryOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
@@ -146,6 +147,19 @@ export default function Home() {
     }, 2600);
     return () => clearInterval(timer);
   }, [loading]);
+
+  // 追问分析进行中时，同样推进四步进度文案。
+  useEffect(() => {
+    if (!followupLoading) {
+      setFollowupStep(0);
+      return;
+    }
+    setFollowupStep(0);
+    const timer = setInterval(() => {
+      setFollowupStep((s) => (s >= PROGRESS_STEPS.length - 1 ? s : s + 1));
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [followupLoading]);
 
   async function runAnalysis(
     t = text,
@@ -692,11 +706,7 @@ export default function Home() {
                             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
                               {p.quote ? (
                                 <span className="text-zinc-400">“{p.quote}”</span>
-                              ) : (
-                                <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                                  经验证不足
-                                </span>
-                              )}
+                              ) : null}
                               <span className="text-emerald-600">
                                 — {c.authorName || c.authorOrDomain}
                               </span>
@@ -710,9 +720,11 @@ export default function Home() {
                     })}
                 </ul>
                 <div className="flex flex-wrap gap-1.5">
-                  {result.zhihuLivedReality.citationIds.map((id) => (
-                    <CitationBadge key={id} id={id} onOpen={openCitation} />
-                  ))}
+                  {result.zhihuLivedReality.citationIds
+                    .filter((id) => findCitation(id))
+                    .map((id) => (
+                      <CitationBadge key={id} id={id} onOpen={openCitation} />
+                    ))}
                 </div>
 
                 {citations.filter((c) => c.sourceType === "zhihu").slice(0, 2).length > 0 ? (
@@ -769,6 +781,47 @@ export default function Home() {
                 icon={<MessageSquare className="h-4 w-4" />}
                 title="模拟对方追问"
               />
+
+                {followupLoading ? (
+                  <div className="mb-4 space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                    {PROGRESS_STEPS.map((label, i) => {
+                      const state =
+                        i < followupStep ? "done" : i === followupStep ? "active" : "pending";
+                      return (
+                        <div key={i} className="flex items-center gap-2.5 text-xs">
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                              state === "done"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : state === "active"
+                                  ? "bg-indigo-600 text-white"
+                                  : "bg-zinc-100 text-zinc-400"
+                            }`}
+                          >
+                            {state === "done" ? (
+                              <Check className="h-3 w-3" />
+                            ) : state === "active" ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              i + 1
+                            )}
+                          </span>
+                          <span
+                            className={
+                              state === "done"
+                                ? "text-emerald-700"
+                                : state === "active"
+                                  ? "text-zinc-900"
+                                  : "text-zinc-400"
+                            }
+                          >
+                            {label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
 
                 <div>
                   <p className="mb-2 text-xs text-zinc-500">
@@ -1056,9 +1109,11 @@ export default function Home() {
                     })}
                 </ul>
                 <div className="flex flex-wrap gap-1.5">
-                  {result.officialGlobalView.citationIds.map((id) => (
-                    <CitationBadge key={id} id={id} onOpen={openCitation} />
-                  ))}
+                  {result.officialGlobalView.citationIds
+                    .filter((id) => findCitation(id))
+                    .map((id) => (
+                      <CitationBadge key={id} id={id} onOpen={openCitation} />
+                    ))}
                 </div>
               </section>
             ) : null}

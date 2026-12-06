@@ -467,7 +467,7 @@ async function synthesizeWithLLM(
   const asking = isQuestion(text);
 
   const system =
-    "你是一名跨文化职场沟通诊断引擎。根据下方检索命中事实，输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, counterpartRead, lowRisk(boolean), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId,quote}]}, zhihuLivedReality{summary,keyPoints[{text,citationId,quote}]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus,nextStepTip}。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；recipientSimulation.nextStepTip 必须给出具体一步建议（不要留空）；severity 取值仅限 high | medium（high 只用于「不改会明显冒犯对方、产生实质后果」的问题，轻微的语气/措辞问题一律 medium）。lowRisk 为 boolean：对于「日常/例行请求」（如约时间、请对方抽几分钟、简单询问）只要语气得体就设为 true（可直接发送）；只有当存在会明显冒犯对方、必须改写的问题时才为 false。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\",\"quote\":\"该来源里支撑此观点的一句话（≤60字，直接从来源摘要摘录，找不到就不写 quote）\"}，citationId 只能引用下方检索命中里标注的编号（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、完整充分），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
+    "你是一名跨文化职场沟通诊断引擎。根据下方检索命中事实，输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, counterpartRead, lowRisk(boolean), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId,quote}]}, zhihuLivedReality{summary,keyPoints[{text,citationId,quote}]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus,nextStepTip}。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；recipientSimulation.nextStepTip 必须给出具体一步建议（不要留空）；severity 取值仅限 high | medium（high 只用于「不改会明显冒犯对方、产生实质后果」的问题，轻微的语气/措辞问题一律 medium）。lowRisk 为 boolean：对于「日常/例行请求」（如约时间、请对方抽几分钟、简单询问）只要语气得体就设为 true（可直接发送）；只有当存在会明显冒犯对方、必须改写的问题时才为 false。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\",\"quote\":\"该来源里支撑此观点的一句话（≤60字，直接从来源摘要摘录，找不到就不写 quote）\"}，citationId 只能引用下方检索命中里标注的编号（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓必须匹配目标语言（targetLanguageLabel）：英语用「Hi [Name],」或「Dear [Name],」；日语用「〇〇様」或「〇〇さん」；中文用「您好」；其他语言按其商务惯例。称谓一律用占位符（[Name] 或 〇〇），不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、完整充分），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
 
   // 只喂给模型最相关的前几条命中（截断摘要），减少输入 token、加快生成；完整引用仍在 citations 里。
   const searchContext = [
@@ -725,6 +725,8 @@ function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): Citation
   const voted = ranked.filter((c) => (c.voteUpCount ?? 0) > 0);
   const MIN = 4;
   const MAX = 6;
+  // 有赞命中不足 2 条时不再用 0 赞命中补齐（前端会展示「知乎相关讨论较少」）。
+  if (voted.length < 2) return voted.slice(0, MAX);
   return (voted.length >= MIN ? voted : ranked).slice(0, MAX);
 }
 
