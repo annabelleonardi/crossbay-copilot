@@ -46,25 +46,25 @@ function safeRole(v: unknown): RoleType {
   return ROLE_KEYS.includes(v as RoleType) ? (v as RoleType) : "manager";
 }
 
-// 从消息文本里尽量推断对方地区（常见国家/地区关键词）。
+// 从消息文本里尽量推断对方地区（常见国家/地区关键词 + 主要城市 + 人名/敬称线索）。
 const REGION_HINTS: Array<[RegExp, string]> = [
   [/新加坡|singapore/i, "新加坡"],
-  [/日方|日企|日本|东京|japan|tokyo/i, "日本"],
-  [/德方|德国|柏林|german|germany|berlin/i, "德国"],
-  [/法国|巴黎|france|paris/i, "法国"],
-  [/英国|伦敦|uk\b|united\s?kingdom|britain|london/i, "英国"],
-  [/美国|美方|硅谷|america|usa|us\b/i, "美国"],
-  [/巴西|圣保罗|brazil/i, "巴西"],
-  [/印尼|雅加达|indonesia|jakarta/i, "印尼/东南亚"],
-  [/迪拜|阿联酋|中东|沙特|dubai|uae|middle\s?east/i, "阿联酋/中东"],
+  [/日方|日企|日本|东京|大阪|京都|japan|tokyo|osaka|kyoto|さん|-san|tanaka/i, "日本"],
+  [/德方|德国|柏林|慕尼黑|法兰克福|汉堡|german|germany|berlin|munich|frankfurt|hamburg/i, "德国"],
+  [/法国|巴黎|里昂|马赛|france|paris|lyon|marseille/i, "法国"],
+  [/英国|伦敦|曼彻斯特|爱丁堡|uk\b|united\s?kingdom|britain|london|manchester|edinburgh/i, "英国"],
+  [/美国|美方|硅谷|纽约|旧金山|西雅图|波士顿|america|usa|us\b|new\s?york|san\s?francisco|seattle|boston/i, "美国"],
+  [/巴西|圣保罗|里约|brazil|sao\s?paulo|rio\s?de\s?janeiro/i, "巴西"],
+  [/印尼|雅加达|巴厘|indonesia|jakarta|bali/i, "印尼/东南亚"],
+  [/迪拜|阿联酋|中东|沙特|阿布扎比|dubai|uae|abu\s?dhabi|middle\s?east/i, "阿联酋/中东"],
   [/香港|hong\s?kong|\bhk\b/i, "香港"],
   [/澳门|macau|macao/i, "澳门"],
-  [/台湾|台北|taiwan/i, "台湾"],
-  [/韩国|首尔|korea|seoul/i, "韩国"],
-  [/印度|india/i, "印度"],
-  [/越南|vietnam/i, "越南"],
-  [/泰国|曼谷|thailand|bangkok/i, "泰国"],
-  [/马来|吉隆坡|malaysia/i, "马来西亚"],
+  [/台湾|台北|高雄|taiwan|taipei|kaohsiung/i, "台湾"],
+  [/韩国|首尔|釜山|korea|seoul|busan/i, "韩国"],
+  [/印度|班加罗尔|孟买|新德里|india|bangalore|mumbai|delhi/i, "印度"],
+  [/越南|河内|胡志明|vietnam|hanoi|ho\s?chi\s?minh/i, "越南"],
+  [/泰国|曼谷|清迈|thailand|bangkok|chiang\s?mai/i, "泰国"],
+  [/马来|吉隆坡|槟城|malaysia|kuala\s?lumpur|penang/i, "马来西亚"],
   [/非洲|南非|尼日利亚|肯尼亚|africa|nigeria|kenya/i, "非洲"],
 ];
 
@@ -412,9 +412,10 @@ function formatSearchHits(hits: CitationItem[], label: string): string {
       ]
         .filter(Boolean)
         .join(" · ");
-      return `${i + 1}. [${h.sourceType === "zhihu" ? "ZH" : "WEB"}] ${h.title}${
+      const tag = `${h.sourceType === "zhihu" ? "ZH" : "WEB"}-${i + 1}`;
+      return `${i + 1}. [${tag}] ${h.title}${
         meta ? `（${meta}）` : ""
-      } — ${h.snippet}`;
+      } — ${truncate(h.snippet, 160)}`;
     })
     .join("\n")}`;
 }
@@ -428,59 +429,7 @@ interface PreprocessResult {
   inScope: boolean;
 }
 
-// 检索前的一次「意图解析」快调用：一次拿到地区、关系、检索词与相关性判定（6s 超时）。
-async function preprocessWithLLM(
-  text: string,
-  regionContext: string | undefined,
-): Promise<PreprocessResult | null> {
-  const config = llmConfig();
-  if (!config) return null;
-
-  const system =
-    "你是跨文化沟通意图解析器。根据用户消息与可选地区，输出严格 JSON（不要 Markdown、不要额外文字），字段：regionZh（对方地区中文名；未指定则返回「未指定地区 · 按通用跨境场景分析」）、regionEn（英文名；未指定则返回 cross-border）、relationship（双方关系，如「下属 → 上级」「服务方 → 客户」）、zhihuQuery（简短中文检索词，3-5 个关键词）、webQuery（简短英文检索词，3-5 个关键词）、inScope（布尔，是否属于跨境/职场沟通话题）。";
-
-  const user = `用户填写的地区（可空）：${regionContext ?? ""}\n用户消息：\n${text}\n\n请输出 JSON。`;
-
-  try {
-    const content = await enqueueLlm(() =>
-      callChatCompletions(
-        config,
-        [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        0.2,
-        6_000,
-      ),
-    );
-    if (!content) return null;
-    const parsed = extractJson(content);
-    if (!parsed || typeof parsed !== "object") return null;
-    const p = parsed as Record<string, unknown>;
-    const fallbackQ = deriveQueries(text, UNSPECIFIED_REGION);
-    return {
-      regionZh:
-        typeof p.regionZh === "string" && p.regionZh ? p.regionZh : UNSPECIFIED_REGION,
-      regionEn:
-        typeof p.regionEn === "string" && p.regionEn ? p.regionEn : "cross-border",
-      relationship:
-        typeof p.relationship === "string" && p.relationship
-          ? p.relationship
-          : "本地对接人",
-      zhihuQuery:
-        typeof p.zhihuQuery === "string" && p.zhihuQuery
-          ? p.zhihuQuery
-          : fallbackQ.zhihuQuery,
-      webQuery:
-        typeof p.webQuery === "string" && p.webQuery ? p.webQuery : fallbackQ.webQuery,
-      inScope: typeof p.inScope === "boolean" ? p.inScope : true,
-    };
-  } catch {
-    return null;
-  }
-}
-
-// 快调用失败时，用本地规则兜底复现同样的字段。
+// 用本地规则推导地区/关系/检索词与相关性判定（同步、快，不额外调用意图解析 LLM）。
 function preprocessFallback(
   text: string,
   regionContext: string | undefined,
@@ -515,11 +464,12 @@ async function synthesizeWithLLM(
   const asking = isQuestion(text);
 
   const system =
-    "你是一名跨文化职场沟通诊断引擎。请把用户输入分解为「知乎检索词」和「全网检索词」，并输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, counterpartRead, searchQueriesUsed{zhihuQuery,webQuery}, realityGapScore(0-100), lowRisk(boolean), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId}],citationIds[]}, zhihuLivedReality{summary,keyPoints[{text,citationId}],citationIds[]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus,nextStepTip}, zhihuEcosystemDraft{postType,suggestedTitle,bodyDraft,targetTopicTags[]}, citations[{id,sourceType,title,authorOrDomain,snippet,url}]。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；recipientSimulation.nextStepTip 必须给出具体一步建议（不要留空）；severity 取值仅限 high | medium（high 只用于「不改会明显冒犯对方、产生实质后果」的问题，轻微的语气/措辞问题一律 medium）；postType 取值仅限 question | experience_pin。lowRisk 为 boolean：对于「日常/例行请求」（如约时间、请对方抽几分钟、简单询问）只要语气得体就设为 true（可直接发送）；只有当存在会明显冒犯对方、必须改写的问题时才为 false。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\",\"quote\":\"该来源里支撑此观点的一句话（≤60字，直接从来源摘要摘录，找不到就不写 quote）\"}，citationId 必须指向 citations 数组里真实存在的 id（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、完整充分），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
+    "你是一名跨文化职场沟通诊断引擎。根据下方检索命中事实，输出一个严格的 JSON 对象（不要 Markdown、不要额外文字）。字段必须包含：directAnswer, counterpartRead, lowRisk(boolean), gapSummary, officialGlobalView{summary,keyPoints[{text,citationId,quote}]}, zhihuLivedReality{summary,keyPoints[{text,citationId,quote}]}, hiddenFrictions[{title,explanation,severity,citationIds[]}], calibratedOutput{targetLanguageLabel,finalMessage,diffHighlights[{originalPhrase,calibratedPhrase,culturalReason}],actionChecklist[]}, recipientSimulation{personaName,personaRole,surfaceReply,hiddenSubtext,alignmentStatus,nextStepTip}。alignmentStatus 取值仅限 polite_resistance | cautious_openness | genuine_alignment；recipientSimulation.nextStepTip 必须给出具体一步建议（不要留空）；severity 取值仅限 high | medium（high 只用于「不改会明显冒犯对方、产生实质后果」的问题，轻微的语气/措辞问题一律 medium）。lowRisk 为 boolean：对于「日常/例行请求」（如约时间、请对方抽几分钟、简单询问）只要语气得体就设为 true（可直接发送）；只有当存在会明显冒犯对方、必须改写的问题时才为 false。每个 keyPoints 元素形如 {\"text\":\"一句话观点\",\"citationId\":\"ZH-1\",\"quote\":\"该来源里支撑此观点的一句话（≤60字，直接从来源摘要摘录，找不到就不写 quote）\"}，citationId 只能引用下方检索命中里标注的编号（ZH-1..ZH-5 / WEB-1..WEB-5）；hiddenFrictions 的 citationIds 同样必须指向真实来源。没有真实来源支撑的观点不要写（宁可少写，不要编造）。diffHighlights 里的 originalPhrase 必须逐字引用用户原文中的短语；若原文没有对应说法，就写一个常见直译说法并自行判断该条目为示意。calibratedOutput.finalMessage 的开头称谓使用「Hi [Name],」或「Dear [Name],」占位符，不要填入具体的对方人名。若用户输入是「提问/求助」而非一段待发送的草稿，先把直接回答写进 directAnswer（基于检索命中事实、完整充分），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；若输入本身是草稿，directAnswer 返回空字符串。";
 
+  // 只喂给模型最相关的前几条命中（截断摘要），减少输入 token、加快生成；完整引用仍在 citations 里。
   const searchContext = [
-    formatSearchHits(webHits, "【全网搜索实时命中】"),
-    formatSearchHits(zhihuHits, "【知乎搜索实时命中】"),
+    formatSearchHits(webHits.slice(0, 5), "【全网搜索实时命中】"),
+    formatSearchHits(zhihuHits.slice(0, 6), "【知乎搜索实时命中】"),
   ].join("\n\n");
 
   const user = `用户角色：${ROLE_LABEL[role]}；对方地区/文化背景：${regionLabel}；双方关系：${relationship}；目标语言：${targetLang}。${hasRegion ? "" : "对方地区未指定：请使用中性的对接人称呼（如「本地对接人 / Local Counterpart」），不要假设具体国家、人名或口音。"}${
@@ -782,9 +732,13 @@ function overlapScore(a: string, b: string): number {
 }
 
 // 为每个 keyPoint 补齐来源 id 与一手引言（先认模型给的 id，失效则按相关性匹配）。
-// 引言只保留「能支撑该观点」的段落：优先模型给的 quote，否则从摘要里选重叠最高的窗口；
-// 两者都没有就省略 quote（前端不会用摘要开头几行顶替）。
+// 引言必须与观点本身有交集；模型若给出一句与观点无关的泛泛口号（slogan），就弃用，
+// 改从摘要里选真正支撑该观点的一句话，找不到则省略 quote（前端显示「经验证不足」）。
 function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult {
+  // 引言是否与观点有 2-gram 交集：没有（是没提到主题的泛泛口号）就不算「能支撑该观点」。
+  const onTopic = (quote: string, pointText: string): boolean =>
+    overlapScore(quote, pointText) > 0;
+
   const attach = (points: GroundedPoint[], pool: CitationItem[]): GroundedPoint[] =>
     points.map((p) => {
       const explicit =
@@ -792,9 +746,9 @@ function groundKeyPoints(result: CrossBayAnalysisResult): CrossBayAnalysisResult
           ? pool.find((c) => c.id === p.citationId)!
           : null;
       if (explicit) {
-        const quote =
-          (p.quote?.trim() ? p.quote.trim().slice(0, 60) : undefined) ??
-          bestSupportingPassage(explicit.snippet, p.text);
+        let quote = p.quote?.trim() ? p.quote.trim().slice(0, 60) : undefined;
+        if (quote && !onTopic(quote, p.text)) quote = undefined;
+        quote = quote ?? bestSupportingPassage(explicit.snippet, p.text);
         return quote
           ? { text: p.text, citationId: explicit.id, quote }
           : { text: p.text, citationId: explicit.id };
@@ -911,17 +865,28 @@ function deriveQueries(
   };
 }
 
-// 生成 2-3 条「体验式」知乎检索词（如「去了<地区>才知道 <话题>」「在<地区>工作是种怎样的体验」）。
-function experienceZhihuQueries(regionZh: string, topic: string): string[] {
+// 判断是否属于「催进度/死线/提醒」类消息（用于追加催促进度的体验式检索词）。
+function isProgressChase(text: string): boolean {
+  return /催|进度|死线|截止|交付|ddl|deadline|跟进|提醒|尽快|记得|pending|due|remind|follow\s?up|asap/i.test(
+    text,
+  );
+}
+
+// 生成体验式知乎检索词；对催进度/死线/提醒类消息追加一条催促进度的高赞检索。
+function experienceZhihuQueries(regionZh: string, text: string): string[] {
   const r = (regionZh === UNSPECIFIED_REGION ? "海外" : regionZh)
     .split("/")[0]
     .trim();
-  const t = (topic || "职场").trim();
-  return [
+  const t = (extractKeywords(text).zh || "职场").trim();
+  const queries = [
     `去了${r}才知道 ${t}`,
     `在${r}工作是种怎样的体验`,
     `为什么很难融入 ${r}`,
   ];
+  if (isProgressChase(text)) {
+    queries.push("如何优雅的用英文催促工作进度");
+  }
+  return queries;
 }
 
 // 用实时命中替换占位引用，并同步修正各处 citationIds，避免悬空引用。
@@ -1040,57 +1005,40 @@ export async function POST(request: NextRequest) {
     direction === scenario.direction &&
     role === scenario.role;
 
-  // 本地规则先推导出地区与检索词（同步、快），用于与「意图解析快调用」并行发起实时检索。
+  // 本地规则推导地区/关系/检索词（同步、快），不再额外调用意图解析 LLM。
   const fb = preprocessFallback(text, regionContext, role);
 
-  let regionZh = fb.regionZh;
-  let relationship = fb.relationship;
-  let zhihuQuery = fb.zhihuQuery;
-  let webQuery = fb.webQuery;
-  let webHits: CitationItem[];
-  let zhihuHits: CitationItem[];
-
-  if (isExactPreset) {
-    relationship = inferRelationship(text, role);
-    zhihuQuery = scenario!.result.searchQueriesUsed.zhihuQuery;
-    webQuery = scenario!.result.searchQueriesUsed.webQuery;
-    [webHits, zhihuHits] = await Promise.all([
-      globalSearch(webQuery),
-      zhihuSearch(zhihuQuery),
-    ]);
-  } else {
-    // 并行：意图解析快调用 + zhihu_search + global_search（检索词用本地推导，不串行等快调用）。
-    const [pp, w, z] = await Promise.all([
-      preprocessWithLLM(text, regionContext),
-      globalSearch(fb.webQuery),
-      zhihuSearch(fb.zhihuQuery),
-    ]);
-    webHits = w;
-    zhihuHits = z;
-
-    // 仅当预处理快调用「明确」判定无关时才拒绝；快调用失败/不确定时放行，改用回退检索词继续。
-    if (pp && pp.inScope === false) {
-      return NextResponse.json({
-        outOfScope: true,
-        guidance:
-          "这段内容似乎与跨境/粤港澳大湾区职场沟通无关。CrossBay Copilot 专注跨境与湾区职场、跨文化沟通场景——例如出海催办、深港合规协作、跨境求职面试、跨文化团队管理等。请粘贴一段相关消息或描述一个跨境沟通难题，我会为你做实时检索与预演。",
-      });
-    }
-
-    // 地区永远以「用户填写 > 消息推断 > 通用」为准；关系可由快调用增强。
-    regionZh = fb.regionZh;
-    relationship = pp?.relationship ?? fb.relationship;
-    zhihuQuery = fb.zhihuQuery;
-    webQuery = fb.webQuery;
+  // 本地规则判定越界（宽松：只拒绝明显无关输入）。
+  if (!fb.inScope) {
+    return NextResponse.json({
+      outOfScope: true,
+      guidance:
+        "这段内容似乎与跨境/粤港澳大湾区职场沟通无关。CrossBay Copilot 专注跨境与湾区职场、跨文化沟通场景——例如出海催办、深港合规协作、跨境求职面试、跨文化团队管理等。请粘贴一段相关消息或描述一个跨境沟通难题，我会为你做实时检索与预演。",
+    });
   }
 
-  // 追加「体验式」知乎检索（仅保留与主题相关的命中），合并去重后按相关性→赞→评论重排。
+  const regionZh = fb.regionZh;
+  const relationship = isExactPreset ? inferRelationship(text, role) : fb.relationship;
+  const zhihuQuery = isExactPreset
+    ? scenario!.result.searchQueriesUsed.zhihuQuery
+    : fb.zhihuQuery;
+  const webQuery = isExactPreset
+    ? scenario!.result.searchQueriesUsed.webQuery
+    : fb.webQuery;
+
   const words = topicWords(text);
-  const expQueries = experienceZhihuQueries(regionZh, extractKeywords(text).zh);
-  const expHits = (await Promise.all(expQueries.map((q) => zhihuSearch(q))))
+  const expQueries = experienceZhihuQueries(regionZh, text);
+
+  // 并行发起：全网检索 + 主知乎检索 + 全部体验式检索（一次并发，缩短总时长）。
+  const [webHits, mainZhihuHits, ...expHitsArr] = await Promise.all([
+    globalSearch(webQuery),
+    zhihuSearch(zhihuQuery),
+    ...expQueries.map((q) => zhihuSearch(q)),
+  ]);
+  const expHits = expHitsArr
     .flat()
     .filter((h) => words.length === 0 || zhihuRelevance(h, words) > 0);
-  zhihuHits = mergeAndRankZhihu([...zhihuHits, ...expHits], words);
+  const zhihuHits = mergeAndRankZhihu([...mainZhihuHits, ...expHits], words);
 
   let result: CrossBayAnalysisResult;
   let source: "preset" | "llm";

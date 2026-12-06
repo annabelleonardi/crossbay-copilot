@@ -49,8 +49,9 @@ function gapColor(score: number): string {
 }
 
 const PROGRESS_STEPS = [
-  "正在拆解知乎社区检索词与全网规范检索词...",
-  "正在实时检索知乎高赞踩坑回答…",
+  "正在解析地区、关系与检索词...",
+  "正在并行检索知乎社区与全网规范…",
+  "正在合并去重、按赞数排序一手命中...",
   "正在合成校准话术与对方潜台词沙盘...",
 ];
 
@@ -134,7 +135,7 @@ export default function Home() {
     setProgressStep(0);
     const timer = setInterval(() => {
       setProgressStep((s) => (s >= PROGRESS_STEPS.length - 1 ? s : s + 1));
-    }, 3500);
+    }, 2600);
     return () => clearInterval(timer);
   }, [loading]);
 
@@ -277,6 +278,7 @@ export default function Home() {
   const hasOfficial = !!result?.officialGlobalView?.summary?.trim();
   const hasZhihu = !!result?.zhihuLivedReality?.summary?.trim();
   const hasFrictions = (result?.hiddenFrictions?.length ?? 0) > 0;
+  const hasFinalMessage = !!result?.calibratedOutput?.finalMessage?.trim();
   // 低风险：模型判定「可直接发送」，或没有任何「高危」摩擦点 → 隐藏评分/落差计/摩擦卡。
   const lowRisk =
     result?.lowRisk === true ||
@@ -600,6 +602,7 @@ export default function Home() {
             ) : null}
 
             {/* (b) 改写后的消息 */}
+            {hasFinalMessage ? (
             <section className="rounded-2xl border-2 border-indigo-200 bg-white p-5 shadow-sm">
               <SectionTitle
                 icon={<ClipboardCopy className="h-4 w-4" />}
@@ -629,6 +632,7 @@ export default function Home() {
                 </p>
               </div>
             </section>
+            ) : null}
 
             {/* (c) 知乎证据 */}
             {hasZhihu ? (
@@ -661,17 +665,21 @@ export default function Home() {
                                 {p.text}
                               </a>
                             </div>
-                            {p.quote ? (
-                              <div className="mt-0.5 text-xs text-zinc-400">
-                                “{p.quote}”
-                                <span className="text-emerald-600">
-                                  {" "}— {c.authorName || c.authorOrDomain}
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                              {p.quote ? (
+                                <span className="text-zinc-400">“{p.quote}”</span>
+                              ) : (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                                  经验证不足
                                 </span>
-                                {typeof c.voteUpCount === "number" ? (
-                                  <span className="text-emerald-500"> · 赞 {c.voteUpCount}</span>
-                                ) : null}
-                              </div>
-                            ) : null}
+                              )}
+                              <span className="text-emerald-600">
+                                — {c.authorName || c.authorOrDomain}
+                              </span>
+                              {typeof c.voteUpCount === "number" ? (
+                                <span className="text-emerald-500"> · 赞 {c.voteUpCount}</span>
+                              ) : null}
+                            </div>
                           </div>
                         </li>
                       );
