@@ -668,8 +668,23 @@ function zhihuRelevance(hit: CitationItem, words: string[]): number {
   return words.reduce((n, w) => (hay.includes(w.toLowerCase()) ? n + 1 : n), 0);
 }
 
-// 跨多个检索词合并知乎命中：去重后按「主题相关性 → 赞数 → 评论数」重排。
-// 目标 4-6 条来源：优先有赞命中；不足 4 条时保留 0 赞命中补齐（最多 6 条）。
+// 明确不属于「职场沟通」范畴的领域词：命中标题即视为无关来源并丢弃
+// （例如把「排期」误匹配到「拍卖会排期」、把「进度」误匹配到「邮箱推荐」）。
+const OFF_TOPIC_TITLE_TERMS = [
+  "拍卖", "中古", "二手", "二奢", "古着", "海淘", "代购",
+  "邮箱推荐", "邮件客户端", "邮件服务",
+  "签证", "租房", "买房", "移民", "留学申请",
+  "旅游", "攻略", "美食", "酒店", "机票", "景点",
+  "游戏", "股票", "理财", "虚拟币", "加密货币",
+  "二手车",
+];
+
+function isOffTopicTitle(title: string): boolean {
+  return OFF_TOPIC_TITLE_TERMS.some((t) => title.includes(t));
+}
+
+// 跨多个检索词合并知乎命中：先丢弃明显无关（二手拍卖/邮箱推荐等）或与主题零重合的命中，
+// 再按「主题相关性 → 赞数 → 评论数」重排。目标 4-6 条来源；不足 4 条时保留 0 赞命中补齐。
 function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): CitationItem[] {
   const seen = new Set<string>();
   const deduped: CitationItem[] = [];
@@ -679,14 +694,18 @@ function mergeAndRankZhihu(hits: CitationItem[], words: string[] = []): Citation
     seen.add(key);
     deduped.push(h);
   }
-  const scored = deduped.map((h) => ({ h, rel: words.length ? zhihuRelevance(h, words) : 0 }));
-  scored.sort(
+  const domainFiltered = deduped.filter((h) => !isOffTopicTitle(h.title ?? ""));
+  const scored = domainFiltered.map((h) => ({ h, rel: words.length ? zhihuRelevance(h, words) : 0 }));
+  // 丢弃零相关性命中；若因此一个都不剩，退回剩余命中（按赞数排序）以免空结果。
+  const relevant = words.length ? scored.filter((s) => s.rel > 0) : scored;
+  const pool = relevant.length > 0 ? relevant : scored;
+  pool.sort(
     (a, b) =>
       b.rel - a.rel ||
       (b.h.voteUpCount ?? -1) - (a.h.voteUpCount ?? -1) ||
       (b.h.commentCount ?? -1) - (a.h.commentCount ?? -1),
   );
-  const ranked = scored.map((s) => s.h);
+  const ranked = pool.map((s) => s.h);
   const voted = ranked.filter((c) => (c.voteUpCount ?? 0) > 0);
   const MIN = 4;
   const MAX = 6;
