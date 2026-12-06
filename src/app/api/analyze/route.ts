@@ -684,6 +684,13 @@ function truncate(s: string, max: number): string {
 }
 
 // 官方返回结构：{ Code, Message, Data: { HasMore, Items: [{ Title, ContentText, Url, AuthorName, ... }] } }
+// 判断作者是否为机器生成（如 "by GPT-4o Mini"），用于过滤低质全网命中。
+function isMachineAuthor(author: string): boolean {
+  if (!author) return false;
+  if (/\b(www|http|\.com|\.org|\.io|\.net|\.edu)\b/i.test(author)) return false;
+  return /\b(gpt|chatgpt|openai|claude|gemini|bard|llm|ai)\b/i.test(author);
+}
+
 // 注意：查询参数名为 `Query`（大写 Q）、`Count`（大写 C）。
 async function fetchZhihu(
   sourceType: "zhihu" | "web",
@@ -697,10 +704,21 @@ async function fetchZhihu(
       `${ZHIHU_BASE}/${endpoint}?Query=${encodeURIComponent(query)}&Count=5`,
       { headers: zhihuHeaders(), signal: AbortSignal.timeout(10_000) },
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      console.error(`[zhihu:${endpoint}] status=${res.status} ${body.slice(0, 300)}`);
+      return [];
+    }
     const data = (await res.json()) as ZhihuApiResponse;
-    if (data.Code !== 0 || !data.Data?.Items?.length) return [];
-    return data.Data.Items.slice(0, 5).map((it, i) => ({
+    if (data.Code !== 0 || !data.Data?.Items?.length) {
+      if (data.Code !== 0) {
+        console.error(
+          `[zhihu:${endpoint}] Code=${data.Code} Message=${data.Message ?? ""}`,
+        );
+      }
+      return [];
+    }
+    const raw: CitationItem[] = data.Data.Items.slice(0, 5).map((it, i) => ({
       id: `${sourceType === "zhihu" ? "ZH" : "WEB"}-${i + 1}`,
       sourceType,
       title: it.Title || it.Headline || query,
@@ -720,6 +738,17 @@ async function fetchZhihu(
         it.Url ||
         `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(query)}`,
     }));
+
+    if (sourceType === "zhihu") {
+      // 按赞数降序；若存在有赞的高质量命中，则只保留有赞的，隐藏 0 赞。
+      const sorted = [...raw].sort(
+        (a, b) => (b.voteUpCount ?? -1) - (a.voteUpCount ?? -1),
+      );
+      const hasVotes = sorted.some((c) => (c.voteUpCount ?? 0) > 0);
+      return hasVotes ? sorted.filter((c) => (c.voteUpCount ?? 0) > 0) : sorted;
+    }
+    // 全网命中：过滤机器生成的作者（如 "by GPT-4o Mini"）。
+    return raw.filter((c) => !isMachineAuthor(c.authorName ?? c.authorOrDomain));
   } catch {
     return [];
   }
@@ -888,7 +917,8 @@ export async function POST(request: NextRequest) {
     webHits = w;
     zhihuHits = z;
 
-    if ((pp?.inScope ?? fb.inScope) === false) {
+    // 仅当预处理快调用「明确」判定无关时才拒绝；快调用失败/不确定时放行，改用回退检索词继续。
+    if (pp && pp.inScope === false) {
       return NextResponse.json({
         outOfScope: true,
         guidance:
@@ -910,8 +940,19 @@ export async function POST(request: NextRequest) {
     source = "preset";
   } else {
     // 模型调用失败（网络/非 JSON）时：不做 mock 兜底，返回诚实失败提示，前端提供重试。
-    const llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
-    if (!llm) {
+    const groundedCount = (r: CrossBayAnalysisResult): number =>
+      r.officialGlobalView.keyPoints.filter((p) => p.citationId).length +
+      r.zhihuLivedReality.keyPoints.filter((p) => p.citationId).length;
+
+    const isHollow = (r: CrossBayAnalysisResult): boolean =>
+      groundedCount(r) === 0 || r.hiddenFrictions.length === 0;
+
+    let llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
+    if (llm && isHollow(llm)) {
+      // 空洞结果：重试一次，仍空洞则判定失败。
+      llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
+    }
+    if (!llm || isHollow(llm)) {
       return NextResponse.json({
         failed: true,
         message: "实时研判暂时失败，请稍后重试。",
@@ -944,6 +985,12 @@ export async function POST(request: NextRequest) {
 
   await sleep(300);
   const payload = { result, source };
-  resultCache.set(ck, { ts: Date.now(), payload });
+  // 只缓存「非空洞」结果：有带来源的观点且有摩擦点，避免把空洞结果缓存住。
+  const cacheGrounded =
+    result.officialGlobalView.keyPoints.filter((p) => p.citationId).length +
+    result.zhihuLivedReality.keyPoints.filter((p) => p.citationId).length;
+  if (source === "preset" || (cacheGrounded > 0 && result.hiddenFrictions.length > 0)) {
+    resultCache.set(ck, { ts: Date.now(), payload });
+  }
   return NextResponse.json(payload);
 }
