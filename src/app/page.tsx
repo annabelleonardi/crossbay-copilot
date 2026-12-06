@@ -125,6 +125,7 @@ export default function Home() {
   const [hasLiveResult, setHasLiveResult] = useState(false);
   const [progressStep, setProgressStep] = useState(0);
   const [queryOpen, setQueryOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   // 分析进行中时，每 ~3.5s 推进一步的多步进度指示器。
   useEffect(() => {
@@ -833,6 +834,27 @@ export default function Home() {
               )}
             </section>
 
+            {/* 查看详细分析（折叠） */}
+            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((v) => !v)}
+                className="flex w-full items-center justify-between"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
+                  <ChevronDown
+                    className={`h-4 w-4 text-zinc-400 transition-transform ${
+                      detailsOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                  查看详细分析
+                </span>
+                <span className="text-xs text-zinc-400">
+                  {detailsOpen ? "收起" : "展开"}
+                </span>
+              </button>
+              {detailsOpen ? (
+                <div className="mt-4 space-y-4">
             {/* Reality Gap Meter（仅当模型产出了 gapSummary 时展示） */}
             {hasGap ? (
               <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
@@ -1103,6 +1125,9 @@ export default function Home() {
                 </div>
               </section>
             ) : null}
+                </div>
+              ) : null}
+            </section>
           </div>
         ) : null}
 
