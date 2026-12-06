@@ -290,8 +290,11 @@ function extractJson(raw: string): unknown | null {
 // 判断输入是「提问/求助」还是「待发送的草稿」。
 function isQuestion(text: string): boolean {
   const t = text.trim();
+  // 疑问句尾：？/ ? / 吗 / 呢 / 么
   if (/[？?]$/.test(t)) return true;
-  return /^(怎么|如何|为什么|为何|什么|怎样|怎么办|该不该|要不要|能不能|是否|咋|how|what|why|should|can|would|does|is\s+it|do\s+i)/i.test(t);
+  if (/(吗|呢|么)[！!。.]?$/.test(t)) return true;
+  // 疑问词（中文 + 英文），位置不限于句首。
+  return /(怎么|如何|为什么|为何|什么|怎样|怎么办|该不该|要不要|能不能|是否|咋|多少|哪些|有没有|求教|请教|请问|how|what|why|should|can|could|would|does|is\s+it|do\s+i)/i.test(t);
 }
 
 interface LlmProvider {
@@ -520,7 +523,7 @@ async function synthesizeWithLLM(
 
   const user = `用户角色：${ROLE_LABEL[role]}；对方地区/文化背景：${regionLabel}；双方关系：${relationship}；目标语言：${targetLang}。${hasRegion ? "" : "对方地区未指定：请使用中性的对接人称呼（如「本地对接人 / Local Counterpart」），不要假设具体国家、人名或口音。"}${
     asking
-      ? "这是一条提问/求助：请先用 directAnswer 基于检索事实直接回答，再给出可发送的草稿话术。"
+      ? "这是一条提问/求助：请先用 directAnswer 基于检索事实直接回答（要正面回答对方真正问的问题，不要套话），再在 calibratedOutput.finalMessage 给出一段可直接发送的草稿；因为输入是问题而非原文草稿，diffHighlights 请返回空数组 []。"
       : "这是一段待发送的草稿：请直接输出校准话术，directAnswer 留空。"
   }用户草稿/问题：\n${text}\n\n${searchContext}\n\n请综合上述实时命中事实与用户诉求，输出完整 JSON。`;
 
