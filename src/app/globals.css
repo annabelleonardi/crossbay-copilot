@@ -30,10 +30,17 @@ body {
   color: #1e1b4b;
 }
 
-/* 结果页段落可读性：限宽 + 提高行高 */
+/* 结果页段落可读性：限宽 + 提高行高 + 正文 15px + 保留换行 */
 .result-prose p {
   max-width: 40em;
   line-height: 1.7;
+  font-size: 15px;
+  white-space: pre-line;
+}
+
+/* 元数据（来源行/署名/说明标签）保持 12px，不受正文 15px 影响 */
+.result-prose p.text-xs {
+  font-size: 12px;
 }
 
 /* 追问完成后的一次性高亮闪烁（约 1.5s），提示表面回复/潜台词已更新 */

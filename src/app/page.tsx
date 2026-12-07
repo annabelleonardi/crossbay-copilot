@@ -78,19 +78,28 @@ function CitationBadge({
   );
 }
 
+const ACCENT_STYLE: Record<string, { icon: string; border: string }> = {
+  indigo: { icon: "text-indigo-500", border: "border-indigo-400" },
+  emerald: { icon: "text-emerald-600", border: "border-emerald-400" },
+  amber: { icon: "text-amber-500", border: "border-amber-400" },
+};
+
 function SectionTitle({
   icon,
   title,
   subtitle,
+  accent,
 }: {
   icon: React.ReactNode;
   title: string;
   subtitle?: string;
+  accent?: "indigo" | "emerald" | "amber";
 }) {
+  const a = accent ? ACCENT_STYLE[accent] : null;
   return (
     <div className="mb-3 flex items-start gap-2">
-      <div className="mt-0.5 text-zinc-400">{icon}</div>
-      <div>
+      <div className={`mt-0.5 ${a ? a.icon : "text-zinc-400"}`}>{icon}</div>
+      <div className={a ? `border-l-[3px] pl-3 ${a.border}` : undefined}>
         <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
           {title}
         </h3>
@@ -552,6 +561,7 @@ export default function Home() {
                   icon={<Sparkles className="h-4 w-4" />}
                   title="先回答你的问题"
                   subtitle="基于实时检索事实的直接研判，再往下是可发送的草稿话术"
+                  accent="indigo"
                 />
                 <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-700">
                   {directAnswerText}
@@ -568,6 +578,7 @@ export default function Home() {
                   icon={<Sparkles className="h-4 w-4" />}
                   title="这句话对方会怎么读"
                   subtitle="先看对方可能的解读与潜台词，再决定怎么改"
+                  accent="indigo"
                 />
                 <p className="whitespace-pre-wrap text-base leading-relaxed text-zinc-700">
                   {counterpartReadText}
@@ -601,12 +612,13 @@ export default function Home() {
             {sim ? (
               <section
                 ref={reactionRef}
-                className="scroll-mt-20 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm"
+                className="scroll-mt-20 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 p-5 shadow-sm"
               >
                 <SectionTitle
                   icon={<MessageSquare className="h-4 w-4" />}
                   title="对方会怎么回应"
                   subtitle="表面回复 vs 真实潜台词"
+                  accent="indigo"
                 />
                 <div className="mb-4 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
@@ -670,6 +682,7 @@ export default function Home() {
                 icon={<ClipboardCopy className="h-4 w-4" />}
                 title={asking ? "可以这样告诉对方" : "改写后的消息"}
                 subtitle={`目标语言：${result.calibratedOutput.targetLanguageLabel}`}
+                accent="emerald"
               />
               <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
                 <div className="mb-3 flex items-center justify-between">
@@ -703,6 +716,7 @@ export default function Home() {
                   icon={<MessageSquare className="h-4 w-4" />}
                   title="知乎社区一手踩坑现实"
                   subtitle="知乎搜索"
+                  accent="amber"
                 />
                 {zhihuCount < 2 ? (
                   <p className="text-sm leading-relaxed text-zinc-500">
@@ -814,6 +828,7 @@ export default function Home() {
               <SectionTitle
                 icon={<MessageSquare className="h-4 w-4" />}
                 title="模拟对方追问"
+                accent="indigo"
               />
 
                 {followupLoading ? (
@@ -1184,7 +1199,7 @@ export default function Home() {
                           {f.severity === "high" ? "高风险" : "中风险"}
                         </span>
                       </div>
-                      <p className="mb-3 text-xs leading-relaxed text-zinc-600">
+                      <p className="mb-3 text-[15px] leading-relaxed text-zinc-600">
                         {f.explanation}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
