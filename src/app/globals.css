@@ -29,3 +29,25 @@ body {
   background: #c7d2fe;
   color: #1e1b4b;
 }
+
+/* 结果页段落可读性：限宽 + 提高行高 */
+.result-prose p {
+  max-width: 40em;
+  line-height: 1.7;
+}
+
+/* 追问完成后的一次性高亮闪烁（约 1.5s），提示表面回复/潜台词已更新 */
+@keyframes followup-flash {
+  0% {
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.55);
+    background-color: rgba(209, 250, 229, 0.65);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+    background-color: rgba(209, 250, 229, 0);
+  }
+}
+
+.followup-flash {
+  animation: followup-flash 1.5s ease-out;
+}

@@ -124,6 +124,7 @@ export default function Home() {
   const [hasLiveResult, setHasLiveResult] = useState(false);
   const [progressStep, setProgressStep] = useState(0);
   const [followupStep, setFollowupStep] = useState(0);
+  const [followupFlash, setFollowupFlash] = useState(0);
   const [queryOpen, setQueryOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
@@ -285,6 +286,7 @@ export default function Home() {
       };
       if (data.recipientSimulation) {
         shouldScrollOnReaction.current = true;
+        setFollowupFlash((n) => n + 1);
         setResult((prev) =>
           prev ? { ...prev, recipientSimulation: data.recipientSimulation } : prev,
         );
@@ -338,10 +340,10 @@ export default function Home() {
             </div>
             <div className="leading-tight">
               <div className="text-sm font-semibold tracking-tight text-zinc-900">
-                CrossBay Copilot · 跨文化棱镜
+                CrossBay Copilot
               </div>
               <div className="text-[11px] text-zinc-500">
-                AI 跨境职场与文化对齐 Copilot
+                发送前，先排练一次这场对话
               </div>
             </div>
           </div>
@@ -528,7 +530,7 @@ export default function Home() {
 
         {/* Diagnostic Dashboard */}
         {result && !loading ? (
-          <div ref={resultRef} className="mt-6 scroll-mt-20 space-y-6">
+          <div ref={resultRef} className="result-prose mt-6 scroll-mt-20 space-y-6">
             {/* Data source badge */}
             {hasLiveResult ? (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs text-emerald-800">
@@ -584,7 +586,7 @@ export default function Home() {
                 <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                 <div>
                   <div className="text-sm font-semibold text-emerald-800">
-                    这句话可以直接发
+                    {asking ? "开场话术可直接使用" : "这句话可以直接发"}
                   </div>
                   {lowRiskTip ? (
                     <p className="mt-0.5 text-xs leading-relaxed text-emerald-700">
@@ -623,7 +625,12 @@ export default function Home() {
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-2">
-                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                  <div
+                    key={`surface-${followupFlash}`}
+                    className={`rounded-xl border border-zinc-200 bg-zinc-50 p-4 ${
+                      followupFlash > 0 ? "followup-flash" : ""
+                    }`}
+                  >
                     <div className="mb-2 text-[11px] font-medium text-zinc-500">
                       表面回复
                     </div>
@@ -631,7 +638,12 @@ export default function Home() {
                       {sim.surfaceReply}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                  <div
+                    key={`subtext-${followupFlash}`}
+                    className={`rounded-xl border border-amber-200 bg-amber-50/50 p-4 ${
+                      followupFlash > 0 ? "followup-flash" : ""
+                    }`}
+                  >
                     <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-700">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       真实潜台词解码
@@ -724,7 +736,11 @@ export default function Home() {
                             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
                               {p.quote ? (
                                 <span className="text-zinc-400">“{p.quote}”</span>
-                              ) : null}
+                              ) : (
+                                <span className="text-zinc-400">
+                                  该要点来自综合归纳，未逐字引用原帖
+                                </span>
+                              )}
                               <span className="text-emerald-600">
                                 — {c.authorName || c.authorOrDomain}
                               </span>
