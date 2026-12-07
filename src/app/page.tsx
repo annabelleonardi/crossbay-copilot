@@ -79,9 +79,9 @@ function CitationBadge({
 }
 
 const ACCENT_STYLE: Record<string, { icon: string; border: string }> = {
-  indigo: { icon: "text-indigo-500", border: "border-indigo-400" },
-  emerald: { icon: "text-emerald-600", border: "border-emerald-400" },
-  amber: { icon: "text-amber-500", border: "border-amber-400" },
+  indigo: { icon: "text-indigo-500", border: "border-l-indigo-500" },
+  emerald: { icon: "text-emerald-600", border: "border-l-emerald-500" },
+  amber: { icon: "text-amber-500", border: "border-l-amber-500" },
 };
 
 function SectionTitle({
@@ -99,8 +99,13 @@ function SectionTitle({
   return (
     <div className="mb-3 flex items-start gap-2">
       <div className={`mt-0.5 ${a ? a.icon : "text-zinc-400"}`}>{icon}</div>
-      <div className={a ? `border-l-[3px] pl-3 ${a.border}` : undefined}>
-        <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
+      <div>
+        {/* 彩色左边框必须落在 h3 本身，包裹 div 不会让边框出现在标题上 */}
+        <h3
+          className={`text-lg font-semibold tracking-tight text-zinc-900 ${
+            a ? `border-l-4 pl-2 ${a.border}` : ""
+          }`}
+        >
           {title}
         </h3>
         {subtitle ? (
@@ -567,7 +572,7 @@ export default function Home() {
                   {directAnswerText}
                 </p>
                 {zhihuCount < 3 ? (
-                  <p className="mt-2 text-xs text-zinc-400">
+                  <p className="mt-2 text-[15px] text-zinc-400">
                     知乎上关于这个话题的讨论较少，部分建议来自通用经验。
                   </p>
                 ) : null}
@@ -584,7 +589,7 @@ export default function Home() {
                   {counterpartReadText}
                 </p>
                 {zhihuCount < 3 ? (
-                  <p className="mt-2 text-xs text-zinc-400">
+                  <p className="mt-2 text-[15px] text-zinc-400">
                     知乎上关于这个话题的讨论较少，部分建议来自通用经验。
                   </p>
                 ) : null}
@@ -600,7 +605,7 @@ export default function Home() {
                     {asking ? "开场话术可直接使用" : "这句话可以直接发"}
                   </div>
                   {lowRiskTip ? (
-                    <p className="mt-0.5 text-xs leading-relaxed text-emerald-700">
+                    <p className="mt-0.5 text-[15px] leading-relaxed text-emerald-700">
                       {lowRiskTip}
                     </p>
                   ) : null}
@@ -612,7 +617,7 @@ export default function Home() {
             {sim ? (
               <section
                 ref={reactionRef}
-                className="scroll-mt-20 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 p-5 shadow-sm"
+                className="scroll-mt-20 rounded-2xl border-2 border-indigo-200 bg-indigo-50 p-5 shadow-sm"
               >
                 <SectionTitle
                   icon={<MessageSquare className="h-4 w-4" />}
@@ -1089,7 +1094,7 @@ export default function Home() {
                 <p className="mt-3 text-sm leading-relaxed text-zinc-600">
                   {result.gapSummary}
                 </p>
-                <p className="mt-1.5 text-[11px] text-zinc-400">
+                <p className="mt-1.5 text-xs text-zinc-400">
                   分值随识别到的高风险摩擦点数量增加。
                 </p>
 
