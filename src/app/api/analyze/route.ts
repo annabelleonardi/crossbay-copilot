@@ -7,7 +7,7 @@ import type {
   GroundedPoint,
   RoleType,
 } from "@/types/crossbay";
-import { getScenario } from "@/lib/seedData";
+import { getScenario, startPoints } from "@/lib/seedData";
 import { enqueueLlm } from "@/lib/llmQueue";
 
 export const maxDuration = 60;
@@ -1059,6 +1059,36 @@ function cacheKey(
 
 // --- Main handler ---
 
+// 并发去重：完全相同输入的并行请求共享同一次流水线运行（防止预热与真实点击重复计算）。
+const pendingRuns = new Map<string, Promise<Record<string, unknown>>>();
+
+// 起点卡片缓存预热：进程内只跑一次，串行预跑 4 张起点卡片，评委点击时命中缓存 ~1s 出结果。
+// 预热走同一 POST 通道，若评委恰好同时点击同一卡片，会自动合并到同一次运行，不会重复计算。
+let warmupScheduled = false;
+function scheduleStartPointWarmup() {
+  if (warmupScheduled) return;
+  warmupScheduled = true;
+  const base = `http://127.0.0.1:${process.env.PORT ?? "3000"}`;
+  void (async () => {
+    for (const sp of startPoints) {
+      try {
+        await fetch(`${base}/api/analyze`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: sp.message,
+            direction: sp.direction,
+            role: sp.role,
+            regionContext: sp.region,
+          }),
+        });
+      } catch {
+        // 预热失败不影响正常请求；下次冷启动会再次尝试。
+      }
+    }
+  })();
+}
+
 export async function POST(request: NextRequest) {
   let body: AnalyzeBody = {};
   try {
@@ -1071,7 +1101,6 @@ export async function POST(request: NextRequest) {
   const direction = safeDirection(body.direction);
   const role = safeRole(body.role);
   const regionContext = body.regionContext;
-  const presetId = body.presetId;
 
   if (!text) {
     return NextResponse.json({
@@ -1087,6 +1116,32 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(cached.payload);
   }
 
+  // 首个真实请求触发后台预热（进程内仅一次）。
+  scheduleStartPointWarmup();
+
+  // 并发去重：同输入请求正在运行时，直接共享其结果，而不是重复跑流水线。
+  const pending = pendingRuns.get(ck);
+  if (pending) {
+    try {
+      return NextResponse.json(await pending);
+    } catch {
+      // 共享运行失败则回退到全新运行。
+    }
+  }
+
+  const run = runPipeline(body).finally(() => pendingRuns.delete(ck));
+  pendingRuns.set(ck, run);
+  return NextResponse.json(await run);
+}
+
+async function runPipeline(body: AnalyzeBody): Promise<Record<string, unknown>> {
+  const text = (body.text ?? "").trim();
+  const direction = safeDirection(body.direction);
+  const role = safeRole(body.role);
+  const regionContext = body.regionContext;
+  const presetId = body.presetId;
+  const ck = cacheKey(text, regionContext, role, direction);
+
   // 仅当文本与预设完全一致时才复用精选结果；否则一律走实时检索 + LLM 合成。
   const scenario = getScenario(presetId);
   const isExactPreset =
@@ -1100,11 +1155,11 @@ export async function POST(request: NextRequest) {
 
   // 本地规则判定越界（宽松：只拒绝明显无关输入）。
   if (!fb.inScope) {
-    return NextResponse.json({
+    return {
       outOfScope: true,
       guidance:
         "这段内容似乎与跨境/粤港澳大湾区职场沟通无关。CrossBay Copilot 专注跨境与湾区职场、跨文化沟通场景——例如出海催办、深港合规协作、跨境求职面试、跨文化团队管理等。请粘贴一段相关消息或描述一个跨境沟通难题，我会为你做实时检索与预演。",
-    });
+    };
   }
 
   const regionZh = fb.regionZh;
@@ -1163,10 +1218,10 @@ export async function POST(request: NextRequest) {
       llm = await synthesizeWithLLM(text, role, regionZh, relationship, webHits, zhihuHits);
     }
     if (!llm || isHollow(llm)) {
-      return NextResponse.json({
+      return {
         failed: true,
         message: "实时研判暂时失败，请稍后重试。",
-      });
+      };
     }
     result = llm;
     source = "llm";
@@ -1211,5 +1266,5 @@ export async function POST(request: NextRequest) {
   if (source === "preset" || (cacheGrounded > 0 && zhihuHits.length >= 2)) {
     resultCache.set(ck, { ts: Date.now(), payload });
   }
-  return NextResponse.json(payload);
+  return payload;
 }

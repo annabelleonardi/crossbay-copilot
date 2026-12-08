@@ -45,3 +45,6 @@ next-env.d.ts
 /.open-next/
 /.wrangler/
 cloudflare-env.d.ts
+
+# internal-only notes (never publish)
+docs/竞品对比.md
