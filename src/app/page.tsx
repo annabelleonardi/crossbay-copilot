@@ -390,13 +390,13 @@ export default function Home() {
           <div className="mb-2 text-sm font-semibold text-zinc-700">
             从一个场景开始
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid auto-rows-fr gap-3 sm:grid-cols-2">
             {startPoints.map((sp) => (
               <button
                 key={sp.id}
                 type="button"
                 onClick={() => applyStartPoint(sp)}
-                className="rounded-2xl border border-zinc-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
+                className="h-full rounded-2xl border border-zinc-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50/40"
               >
                 <div className="text-sm font-semibold text-zinc-900">{sp.title}</div>
                 <div className="mt-1 text-xs text-zinc-500">{sp.description}</div>
